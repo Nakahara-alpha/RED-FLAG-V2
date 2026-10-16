@@ -1,0 +1,122 @@
+// RED FLAG × Mellow-MD — idempotent core patcher.
+//
+// Mellow is plugin-based, but two RED FLAG pieces can't live in a plugin:
+//   1. boot hooks that need the live socket — the scheduler (digest, reminders,
+//      anime alerts) AND the live message cache that feeds NEXUS's chat context.
+//   2. the no-prefix "nexus …" wake word — only the message handler sees
+//      non-command messages.
+// So we stamp two marker-guarded blocks into Mellow's own files. apply() first
+// restores the files to pristine upstream (git checkout) and then re-injects, so
+// a changed stamp always takes effect and `git pull` is always clean. We never
+// commit these edits.
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
+import { execSync } from "child_process";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+export const ROOT = path.resolve(__dirname, "..");
+export const CORE_FILES = ["index.js", "lib/handlers.js"];
+
+const HOOKS_BLOCK = [
+  ``,
+  `        // RF-PATCH:hooks START`,
+  `        try {`,
+  `          const { attachRf } = await import("./rf/services/rfhooks.js");`,
+  `          await attachRf(sock);`,
+  `        } catch (e) { console.error("[RF-PATCH] hooks not attached:", e.message); }`,
+  `        // RF-PATCH:hooks END`,
+].join("\n");
+
+const WAKE_BLOCK = [
+  `  // RF-PATCH:nexus-wake START`,
+  `  if (!usedPrefix && (fromMe || isSudo(senderID))) {`,
+  `    const wake = (process.env.NEXUS_WAKE || "nexus").toLowerCase();`,
+  `    const parts = messageText.trim().split(/\\s+/);`,
+  `    const first = (parts[0] || "").toLowerCase().replace(/[,:]$/, "");`,
+  `    if (first === wake) {`,
+  `      const plugin = commandHandler.getCommand("nexus");`,
+  `      if (plugin) {`,
+  `        const rest = messageText.trim().slice(parts[0].length).trim();`,
+  `        const nxArgs = rest ? rest.split(/\\s+/) : [];`,
+  `        try { await reactToMessage(sock, msg, "⚡"); } catch {}`,
+  `        try { await plugin.command.execute(sock, msg, nxArgs, mellow); }`,
+  `        catch (e) { console.error("[RF-PATCH] nexus wake failed:", e); }`,
+  `        return;`,
+  `      }`,
+  `    }`,
+  `  }`,
+  `  // RF-PATCH:nexus-wake END`,
+  ``,
+].join("\n");
+
+const PATCHES = [
+  { marker: "RF-PATCH:hooks", file: "index.js", anchor: `print("connection", "Connected to whatsapp");`, where: "after", block: HOOKS_BLOCK },
+  { marker: "RF-PATCH:nexus-wake", file: "lib/handlers.js", anchor: `  if (usedPrefix) {`, where: "before", block: WAKE_BLOCK },
+];
+
+function read(rel) { return fs.readFileSync(path.join(ROOT, rel), "utf8"); }
+function write(rel, text) { fs.writeFileSync(path.join(ROOT, rel), text); }
+
+// Remove any previously-stamped block for this marker (sentinel-delimited), so a
+// re-apply with changed contents replaces it cleanly even without git.
+function strip(src, marker) {
+  const re = new RegExp(`[ \\t]*// ${marker} START[\\s\\S]*?// ${marker} END[^\\n]*\\n?`, "g");
+  return src.replace(re, "");
+}
+
+function applyOne(p) {
+  let src = strip(read(p.file), p.marker);
+  const idx = src.indexOf(p.anchor);
+  if (idx === -1) { write(p.file, src); return { marker: p.marker, file: p.file, status: "anchor-missing" }; }
+  const lineStart = src.lastIndexOf("\n", idx) + 1;
+  const lineEnd = src.indexOf("\n", idx);
+  const line = src.slice(lineStart, lineEnd === -1 ? src.length : lineEnd);
+  let out;
+  if (p.where === "after") {
+    const cut = lineEnd === -1 ? src.length : lineEnd;
+    out = src.slice(0, cut) + "\n" + p.block + src.slice(cut);
+  } else {
+    out = src.slice(0, lineStart) + p.block + "\n" + line + src.slice(lineStart + line.length);
+  }
+  write(p.file, out);
+  return { marker: p.marker, file: p.file, status: "applied" };
+}
+
+// Return the core files to pristine upstream (removes our stamps). Quiet=true for
+// the pre-apply reset; loud for the CLI `restore` used around updates.
+export function restore(quiet = false) {
+  try {
+    execSync(`git checkout -- ${CORE_FILES.join(" ")}`, { cwd: ROOT, stdio: "pipe" });
+    if (!quiet) console.log(`[RF-PATCH] restored ${CORE_FILES.join(", ")} to pristine upstream`);
+    return true;
+  } catch (e) {
+    if (!quiet) console.error("[RF-PATCH] restore failed:", e.message);
+    return false;
+  }
+}
+
+export function apply() {
+  restore(true); // pristine first → stamp changes always take, git pull stays clean
+  const results = PATCHES.map(applyOne);
+  for (const r of results) {
+    const tag = r.status === "applied" ? "✓" : "✗";
+    console.log(`[RF-PATCH] ${tag} ${r.marker} (${r.file}) — ${r.status}`);
+    if (r.status === "anchor-missing") {
+      console.error(`[RF-PATCH] !! anchor not found in ${r.file}. Mellow upstream changed it — update the anchor in rf/patch.mjs.`);
+    }
+  }
+  return results;
+}
+
+export function check() {
+  return PATCHES.map((p) => ({ marker: p.marker, present: read(p.file).includes(`${p.marker} START`) }));
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const cmd = (process.argv[2] || "apply").toLowerCase();
+  if (cmd === "restore") restore();
+  else if (cmd === "check") console.log(check());
+  else apply();
+}
+

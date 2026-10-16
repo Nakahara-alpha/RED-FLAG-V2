@@ -1,0 +1,58 @@
+# mellow-port — RED FLAG features as Mellow-MD add-ons
+
+Staging area for migrating RED FLAG V2's unique features onto a stock **Mellow-MD**
+deploy. Everything here is copied into the Mellow bot's root. Mellow's own repo
+(`origin = DemmyJay-99/Mellow-MD`) never tracks these files, so pulling Mellow's
+updates can't wipe them.
+
+## Model (no fork, no auto-update, you pull updates manually)
+
+- Mellow stays stock. We add features two ways:
+  - **Plugins** — plain `plugins/*.js` command files (NEXUS, anime, news, uni,
+    productivity, …). New files; `git pull` never touches them.
+  - **Two core hooks** that can't be plugins — the **scheduler** (digest, anime
+    episode DMs, reminders; needs `sock` at boot) and the no-prefix **`nexus …`
+    wake word** (only the message handler sees non-command messages). These are
+    stamped into `index.js` and `lib/handlers.js` by `rf/patch.mjs` — never
+    committed, re-applied every boot, stripped before every pull.
+
+## Install (on the Mellow host)
+
+1. Copy `rf/` into the Mellow root, and (later) our plugin files into `plugins/`.
+2. Set the start command to the boot wrapper:
+   ```bash
+   node rf/boot.mjs
+   ```
+   It stamps the patches (idempotent) then launches Mellow's `index.js`.
+3. Keep `AUTO_UPDATE_BOT` unset/false.
+
+## Updating Mellow (when you want upstream's changes)
+
+```bash
+node rf/update.mjs
+```
+Strips our stamps → `git pull` → `yarn install` only if deps changed → re-stamps.
+Conflict-free because the two core files are pristine at pull time. Your `rf/**`
+and plugin files are untracked by Mellow, so they ride through untouched.
+
+## Files
+
+- `rf/patch.mjs` — idempotent, fail-safe patcher. `apply` | `restore` | `check`.
+  If Mellow upstream moves an anchor line, `apply` refuses that file and warns
+  loudly instead of corrupting it — fix the anchor here and re-run.
+- `rf/boot.mjs` — start wrapper: `apply()` then launch Mellow.
+- `rf/update.mjs` — the manual update ritual above.
+
+## Contract for ported code (next steps)
+
+- `rf/services/scheduler.js` must export `startScheduler(sock)` and (optional)
+  `setSock(sock)` — the boot hook calls `setSock` on reconnects so only one
+  interval ever runs.
+- A `plugins/nexus.js` command (name `nexus`, alias `nx`) must exist for the wake
+  word to resolve; until it does, the wake branch simply no-ops.
+
+## Verified
+
+`rf/patch.mjs` was applied against a clean Mellow-MD checkout: both blocks land in
+the right place, the patched `index.js` and `lib/handlers.js` pass `node --check`,
+re-apply is a no-op, and `restore` returns both files to pristine upstream.

@@ -1,0 +1,107 @@
+// NEXUS command — talk to the bot's AI brain in natural language. It can act on
+// your data (reminders, deadlines, timetable, notes, expenses, …) via tool-calls
+// through AgentRouter, and remembers context across messages. Owner-only.
+import { askNexus, nexusReady } from '../services/nexus.js';
+import { clearNexusHistory, listNexusMemory, deleteNexusMemory, clearNexusMemory, recentMsgs } from '../db/queries.js';
+import { reply, PREFIX, getText, jidNum, groupMeta } from '../lib/helpers.js';
+
+// WhatsApp renders "@2348012345678" as a real tag ONLY if the payload also carries
+// that person's jid in `mentions`. NEXUS writes plain @<number> in its text, so map
+// every @number in the reply back to a real jid (mention list first, then the group
+// roster — which covers the @lid vs @s.whatsapp.net split).
+async function resolveMentions(sock, chatId, text, known = []) {
+  const nums = [...new Set((String(text).match(/@(\d{5,})/g) || []).map(s => s.slice(1)))];
+  if (!nums.length) return [];
+  const pool = [...known];
+  if (chatId.endsWith('@g.us')) {
+    try {
+      const meta = await groupMeta(sock, chatId);
+      for (const p of meta.participants) for (const j of [p.id, p.jid, p.lid]) if (j) pool.push(j);
+    } catch { /* roster unavailable — fall back to what the message gave us */ }
+  }
+  return [...new Set(nums.map(n => pool.find(j => jidNum(j) === n) || `${n}@s.whatsapp.net`))];
+}
+
+// Last few messages in this chat, so NEXUS knows what's being talked about and can
+// map a display name ("Moyin") to the number it must tag. Bounded to stay cheap.
+function chatContext(chatId, limit = 15, charBudget = 1500) {
+  const rows = recentMsgs(chatId, limit).filter(r => r.content);
+  if (!rows.length) return '';
+  const lines = [];
+  let budget = charBudget;
+  for (let i = rows.length - 1; i >= 0; i--) {           // newest-first, keep what fits
+    const r = rows[i];
+    const who = r.from_me ? 'Owner' : `${r.push_name || 'Unknown'} (${jidNum(r.sender)})`;
+    const line = `${who}: ${String(r.content).slice(0, 200)}`;
+    if ((budget -= line.length) < 0) break;
+    lines.unshift(line);
+  }
+  return lines.length ? `[Recent messages in this chat, oldest first:\n${lines.join('\n')}\n]` : '';
+}
+
+async function handleNexus(sock, msg, args) {
+  const sub = (args[0] || '').toLowerCase();
+
+  if (sub === 'reset') {
+    clearNexusHistory(msg.key.remoteJid);
+    return reply(sock, msg, '⚡ NEXUS conversation reset for this chat — starting fresh (saved facts kept).');
+  }
+  if (sub === 'memory' || sub === 'mem') {
+    const mems = listNexusMemory();
+    return reply(sock, msg, mems.length
+      ? `⚡ *NEXUS remembers:*\n${mems.map(m => `*#${m.id}* ${m.fact}`).join('\n')}\n\nForget: *${PREFIX()}nexus forget <id|all>*`
+      : '⚡ NEXUS has no saved facts yet. Tell me things like "remember I\'m a 300-level CS student".');
+  }
+  if (sub === 'forget') {
+    if ((args[1] || '').toLowerCase() === 'all') {
+      const n = clearNexusMemory();
+      return reply(sock, msg, `⚡ Cleared ${n} memor${n === 1 ? 'y' : 'ies'}.`);
+    }
+    const id = parseInt(args[1], 10);
+    if (!id) return reply(sock, msg, `Usage: *${PREFIX()}nexus forget <id|all>* (see *${PREFIX()}nexus memory*)`);
+    const n = deleteNexusMemory(id);
+    return reply(sock, msg, n ? `⚡ Forgot #${id}.` : `⚠️ No memory #${id}.`);
+  }
+
+  const text = args.join(' ').trim();
+  if (!text) {
+    return reply(sock, msg,
+      `⚡ *NEXUS* — your assistant brain. Just talk to me (no prefix needed):\n` +
+      `• *nexus remind me to call mum at 6pm*\n` +
+      `• *nexus add CSC201 exam 2026-07-20 9am*\n` +
+      `• *nexus I spent 1500 on lunch*\n` +
+      `• *nexus what's due this week?*\n\n` +
+      `*${PREFIX()}nexus memory* · *${PREFIX()}nexus forget <id>* · *${PREFIX()}nexus reset*`);
+  }
+  if (!nexusReady()) {
+    return reply(sock, msg, '⚡ NEXUS needs a *GEMINI_API_KEY* in config.env (free at aistudio.google.com — several comma-separated keys spread the rate limit), then restart.');
+  }
+  try {
+    const chatId = msg.key.remoteJid;
+    const ctxInfo = msg.message?.extendedTextMessage?.contextInfo;
+    // If the owner is REPLYING to a message, feed that message to NEXUS as context
+    // so "nexus translate" / "nexus what does this mean" works on the quoted text.
+    // Mentions / reply-target: pass the EXACT jids so group actions (kick/promote)
+    // hit the right person — a mention is a @lid/number NEXUS can't resolve itself.
+    const quoted = ctxInfo?.quotedMessage;
+    const quotedText = quoted ? (getText(quoted) || '').trim() : '';
+    const mentions = [...new Set([...(ctxInfo?.mentionedJid || []), ...(ctxInfo?.participant ? [ctxInfo.participant] : [])])];
+    let prompt = text;
+    if (quotedText) prompt = `[The owner is replying to this message:\n"""\n${quotedText.slice(0, 2000)}\n"""]\n\n${prompt}`;
+    if (mentions.length) prompt = `[Members @mentioned in this message: ${mentions.map(jidNum).join(', ')}]\n${prompt}`;
+    const convo = chatContext(chatId);
+    if (convo) prompt = `${convo}\n\n${prompt}`;
+    const { text: answer } = await askNexus(prompt, { sock, chatId, isGroup: chatId.endsWith('@g.us'), mentions });
+    const out = `⚡ ${answer}`;
+    return reply(sock, msg, { text: out, mentions: await resolveMentions(sock, chatId, out, mentions) });
+  } catch (err) {
+    console.error('[RF] nexus failed:', err);
+    return reply(sock, msg, err.message?.startsWith('⚡')
+      ? err.message
+      : '⚡ NEXUS hit an error — try again in a moment, or check the GEMINI_API_KEY/model.');
+  }
+}
+
+export const commands = [
+  { name: 'nexus', aliases: ['nx'], execute: handleNexus },
+];
