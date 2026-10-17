@@ -33,6 +33,10 @@ async function songMeta(query) {
   return { title: query, artist: "", cover: null };
 }
 
+// Comfortably under the caption ceiling of modern WhatsApp (text messages go far
+// higher); leaves margin for emoji counting as more than one character.
+const CAPTION_LIMIT = 3900;
+
 export default {
   name: "lyrics",
   description: "Get song lyrics",
@@ -57,17 +61,24 @@ export default {
     const artist = found.artist || meta.artist || "";
     const header = `*${title}*${artist ? ` by ${artist}` : ""}`;
     const full = `${header}\n\n${found.text}`;
-    // WhatsApp rejects image captions over ~1024 chars — real lyrics almost always
-    // exceed that, so they can NEVER ride in a caption (why the old flow failed
-    // silently on actual songs). Short ones: image + caption; long ones: image
-    // (short header), then the lyrics as a normal text message.
-    if (meta.cover && full.length <= 950) {
-      return sock.sendMessage(chatID, { image: { url: meta.cover }, caption: full });
+
+    // ONE message: cover image with title + full lyrics as its caption.
+    if (meta.cover && full.length <= CAPTION_LIMIT) {
+      try {
+        return await sock.sendMessage(chatID, { image: { url: meta.cover }, caption: full });
+      } catch {
+        // Caption refused or image fetch failed — fall through to the safe path.
+      }
     }
+    // Fallback for enormous lyrics (or a refused caption): cover first, then the
+    // lyrics as a normal text message. Content always arrives.
+    let imageSent = false;
     if (meta.cover) {
-      await sock.sendMessage(chatID, { image: { url: meta.cover }, caption: header });
-      return sock.sendMessage(chatID, { text: found.text });
+      try {
+        await sock.sendMessage(chatID, { image: { url: meta.cover }, caption: header });
+        imageSent = true;
+      } catch { /* cover is optional */ }
     }
-    return sock.sendMessage(chatID, { text: full });
+    return sock.sendMessage(chatID, { text: imageSent ? found.text : full });
   },
 };

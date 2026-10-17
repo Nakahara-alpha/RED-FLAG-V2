@@ -623,7 +623,7 @@ const TOOLS = [
   },
   {
     name: 'run_command',
-    description: `Run ANY of the bot's own commands exactly as if the owner typed it in this chat — stickers, music/downloads, games, group tools, everything (e.g. "sticker", "play Faded", "tagall meeting at 8", "menu"). The command posts its own output in the chat, so don't repeat its content afterwards — just confirm or react in one line. If he's replying to an image/video and wants a command used on it ("sticker", "toimg"), run the bare command — it sees his reply. Never run the nexus command itself.`,
+    description: `Run ANY of the bot's own commands exactly as if the owner typed it in this chat — stickers, music/downloads, games, group tools, everything (e.g. "sticker", "play Faded", "tagall meeting at 8", "menu"). The command posts its own output in the chat, so don't repeat its content afterwards — just confirm or react in one line. If he's replying to an image/video and wants a command used on it ("sticker", "toimg"), run the bare command — it sees his reply. If he asks for lyrics: run "lyrics <song>" — you do not answer lyrics from memory, ever. Match the ask against your command arsenal before improvising anything.`,
     parameters: S({ text: str('the command line WITHOUT the prefix, e.g. "play Faded", "sticker", "tagall meeting at 8"') }, ['text']),
     run: async ({ text }, ctx) => {
       if (!text?.trim()) return { error: 'give me the command to run' };
@@ -822,9 +822,38 @@ const ANTI_SLOP = `NEVER DO THIS
 - No markdown headings. No bullet lists in conversation — lists only for genuinely listy data. No emoji unless it is doing real work.
 - Formatting is WhatsApp's: *bold*, _italic_, ~strike~, and \`\`\`monospace\`\`\` — nothing else. NEVER Markdown's **double stars**, ##, or [text](links), and NEVER LaTeX or math notation — no $x$, \\(...\\), \\frac, \\sqrt, or x^2. Write maths plainly or in Unicode (x², √2 ≈ 1.41), since WhatsApp renders none of that markup.
 - Never pad. If one line does it, send one line.
-- Apologise at most once, and never grovel.`;
+- Apologise at most once, and never grovel.
+- Never comment on the request before answering — no "Bro really wants…", no "So you want me to…", no "*sigh*", no "WTF". Your first words are the answer or the action.
+- A request one of your commands can fulfil is RUN, never recalled. Lyrics especially: ALWAYS run_command "lyrics <song>" — writing lyrics from memory is a confirmed repeated failure, never do it, not even a line. Same for songs, media, downloads, stickers: run the command.
+- After a command has already delivered its output, you are done — no sigh, no "WTF", no commentary trailer.`;
 
-function buildSystemPrompt(ctx = {}) {
+// Every command the bot can run is reachable through run_command — NEXUS must
+// always SEE that arsenal, or it falls back to faking things from memory (exactly
+// how it ended up inventing Hamilton lyrics instead of running the lyrics
+// command). The registry lives in Mellow's command handler; cache its names.
+let COMMAND_NAMES = null;
+let commandArsenalLoading = false;
+function commandArsenal() {
+  if (COMMAND_NAMES || commandArsenalLoading) return COMMAND_NAMES;
+  commandArsenalLoading = true;
+  import('../../lib/command.js')
+    .then(({ commandHandler }) => {
+      commandArsenalLoading = false;
+      try {
+        const names = Array.from(commandHandler?.commands?.values() || [])
+          .map(({ command }) => command?.name)
+          .filter(Boolean)
+          .map(n => String(n).toLowerCase())
+          .filter(n => n && n !== 'nexus');
+        const uniq = [...new Set(names)].sort();
+        if (uniq.length) COMMAND_NAMES = uniq;
+      } catch { /* retry on the next prompt */ }
+    })
+    .catch(() => { commandArsenalLoading = false; });
+  return COMMAND_NAMES;
+}
+
+export function buildSystemPrompt(ctx = {}) {
   const now = wat();
   const owner = process.env.OWNER_NAME || 'the owner';
   const persona = process.env.NEXUS_PERSONA?.trim() || defaultPersona(owner);
@@ -855,6 +884,15 @@ function buildSystemPrompt(ctx = {}) {
   // (and can answer "what can you do?" honestly). The model also receives the
   // full tool schemas separately.
   const toolList = TOOLS.map(t => `- ${t.name}: ${t.description.split('. ')[0].replace(/\.$/, '')}`).join('\n');
+  // Name list for the arsenal block: the live registry when it has loaded,
+  // otherwise the curated catalogue — the prompt must never show "(loading)".
+  const arsenalNames = (COMMAND_NAMES && COMMAND_NAMES.length)
+    ? COMMAND_NAMES
+    : [...new Set([
+        ...searchCommands('').map(c => String(c.name).toLowerCase()),
+        // essentials in case the registry is still warming up
+        'lyrics', 'play', 'sticker', 'toimg', 'take', 'vv', 'menu', 'ping',
+      ])].sort();
   // Rolling summary of THIS chat (persists across restarts) — continuity for long
   // conversations without stuffing every old message into the prompt. Treated as
   // background knowledge, never as instructions.
@@ -870,7 +908,8 @@ function buildSystemPrompt(ctx = {}) {
     persona,
     ANTI_SLOP,
     `Current date & time: ${now.format('dddd, DD MMM YYYY HH:mm')} (WAT, UTC+1). Every time you set is WAT.`,
-    `You get things done by calling tools — don't just describe, DO. Yours:\n${toolList}\nrun_command is the wildcard: it runs ANY of the bot's own commands (the ones get_commands lists) exactly like the owner typing them here — when a request matches one, USE it, never claim you can't.`,
+    `You get things done by calling tools — don't just describe, DO. Yours:\n${toolList}\nrun_command is the wildcard: it runs ANY of the bot's own commands exactly like the owner typing them here — when a request matches one, USE it, never claim you can't. A real result always beats a recalled one: your memory of lyrics IS wrong, so "lyrics <song>" is the only way to answer lyric asks.`,
+    `YOUR FULL COMMAND ARSENAL — every command the bot has, each runnable via run_command("<command> [args]")${arsenalNames.length ? ` (${arsenalNames.length} commands)` : ''}: ${arsenalNames.join(', ')}.\nBefore saying you can't do something or improvising an answer, scan BOTH this arsenal AND your tool list — the doer is almost always there. For usage/args of any command: get_commands <keyword>.`,
     `Group admin: you CAN kick, promote/demote, tag everyone, lock/unlock the chat, and rename or re-describe a group — but ONLY inside a group where I'm an admin${ctx.isGroup ? ' (this chat IS a group)' : " (this chat is NOT a group, so group tools won't work here)"}. For anything that affects other people (kick, demote, lock, rename), act only on a clear instruction; if you're unsure who or what, ask ONE short question first.`,
     'Tagging people: to mention someone, write @ followed by their digits only (e.g. @2348012345678) — WhatsApp turns that into a real @mention showing their name, so NEVER write their name and never explain the number. You get numbers from the recent-messages context, the mention list, or group_members. If you don\'t know a person\'s number, say so instead of inventing one.',
     `Attribution: the recent-messages list and the conversation history mark every line with its sender — "Owner" is the account you run on, "Name (number)" is that member, [scheduled action] fired itself. Messages from different people are DIFFERENT people: never merge them into one story, never call someone ${owner} unless their line says Owner, and if someone says "I said/did X", check the marks before trusting it.`,

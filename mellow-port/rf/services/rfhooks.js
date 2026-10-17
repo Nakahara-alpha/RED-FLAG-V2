@@ -48,6 +48,23 @@ export async function attachRf(sock) {
     }
   });
 
+  // Antidelete assist: Mellow's handler skips revokes of the account's OWN
+  // messages (fromMe) and never sees non-"notify" sync events — catch both here
+  // so an enabled antidelete always forwards. Member deletions arriving live
+  // ("notify") stay with Mellow's plugin, so nothing gets sent twice.
+  sock.ev.on("messages.upsert", async (ev) => {
+    try {
+      for (const m of ev?.messages || []) {
+        if (m?.message?.protocolMessage?.type !== 0) continue;
+        if (!m.key?.fromMe && ev.type === "notify") continue; // Mellow's antidelete plugin owns this case
+        const { forwardRevocation } = await import("../../plugins/antidelete.js");
+        await forwardRevocation(sock, m);
+      }
+    } catch (e) {
+      console.error("[RF] antidelete relay failed:", e.message);
+    }
+  });
+
   // Backfill: WhatsApp on-demand / bootstrap history (opt-in via HISTORY_SYNC=1).
   attachHistorySync(sock);
 

@@ -318,8 +318,37 @@ config string became the "jid"), plus bare-number support and a null-jid guard
 with remoteJid fallback. `plugins/lyrics.js` + `lib/lyrics.js` — rewritten with no
 Genius key (their scraper 403s from datacenters): Deezer → iTunes for
 metadata/cover, LRCLIB → lyrics.ovh for lyrics (timestamps stripped, artist
-prefix removed); output respects WhatsApp's ~1024-char caption cap (long lyrics
-follow the artwork as a text message). The old `getLyrics` URL-encoded only the
-artist and returned the raw error string as "lyrics". Three new files now ship in
-the powerpack (9 files total). Verified locally: lyrics live-API test (LRCLIB hit
+prefix removed). The old `getLyrics` URL-encoded only the artist and returned the
+raw error string as "lyrics". Verified locally: lyrics live-API test (LRCLIB hit
 1238 chars, query-only path, miss → null).
+
+**Round 3 — arsenal, one-message lyrics, antidelete end-to-end (owner deployed the
+previous zip and flagged: NEXUS invented Hamilton lyrics from memory three times,
+the lyrics command sent TWO messages, antidelete still dead).**
+- `rf/services/nexus.js`: NEXUS's system prompt now carries its FULL live command
+  arsenal every turn (`commandArsenal()` reads Mellow's command registry via
+  `lib/command.js`; curated-catalogue + essentials fallback so the list never
+  shows "(loading)" during boot warm-up), plus hard rules: lyrics requests ALWAYS
+  go through `run_command "lyrics <song>"` (memory lyrics = confirmed repeated
+  failure), no request-narration openers ("Bro really wants…"), no "*sigh* WTF"
+  trailers, and "scan the arsenal + tool list before improvising". run_command's
+  schema carries the same lyrics rule. Prompt runtime verified in the rig
+  (arsenal line + command list + rules all present).
+- `plugins/lyrics.js`: ONE message when possible — cover image with title + FULL
+  lyrics as the caption (the earlier ~1024-char caption assumption was wrong for
+  modern WhatsApp: verified Hamilton "Washington On Your Side" = 2423 chars fits;
+  Blinding Lights 1271 and Free Mind 2947 also single-message). Two-message
+  fallback only for enormous lyrics or a refused caption — content never lost.
+- Antidelete made unkillable, three layers: (1) `lib/store.js` — media-download
+  failures (the "fetch failed / ETIMEDOUT" log line) no longer abort
+  `saveMessage`, so the message row is ALWAYS written; (2) `plugins/antidelete.js`
+  — re-downloads missing media from the stored proto on the spot, falls back to
+  text when bytes are gone, resolves "me" from OWNER_NUMBER first (`sock.user.id`
+  can be a `@lid` on Baileys 7), enforces own-deletion policy (own deletions
+  forward only to "me", never re-posted into the chat), logs every decision
+  (`antidelete: forwarded/off/not-in-store`); (3) `rf/services/rfhooks.js` — new
+  upsert relay for revocations Mellow never dispatches (`fromMe` revokes of the
+  account's OWN messages are skipped by Mellow's handler; non-"notify" sync
+  events never reach it), calling the same core — so the owner deleting his own
+  message forwards too.
+- Powerpack now 11 files (adds `rf/services/rfhooks.js`, `lib/store.js`).
