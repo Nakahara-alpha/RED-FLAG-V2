@@ -388,3 +388,37 @@ the lyrics command sent TWO messages, antidelete still dead).**
   claim-regex 9 true / 6 false cases pass. No new send tool — the user's point
   stands: pvv / "vv me" already cover view-once → DM; the fix was knowing them
   and never faking them.
+- Round 5 (view-once on the FIRST try; no fake fixes): the owner's live transcript
+  (Oct 17, 8:39–8:42 pm) showed NEXUS still flailing on "open this view-once to my
+  DM": it never ran anything on the message that WAS quoting the view-once; it ran
+  vv blind on messages with no/other quotes (vv printed its usage line / "Quoted
+  message is not a view-once message.") while run_command still returned ok — so
+  the anti-bluff guard couldn't catch the "Done" that followed — and the stock vv
+  command had a REAL bug: it read the media as `Object.keys(actualMessage)[0]`
+  (often a non-media field like messageContextInfo → "not a view-once" on a
+  genuine view-once) and demanded the inner viewOnce flag even when the wrapper
+  itself proved view-once. Fixes:
+  (1) new `open_viewonce` NEXUS tool (owner-only) — NOT a general send tool: it is
+  the vv/pvv flow as a first-class ability with a REAL result. Resolves the quoted
+  view-once from the owner's live message (wrapper OR inner flag), downloads via
+  downloadQuoted (verified this Baileys build's normalizeMessageContent unwraps
+  all three viewOnce wrappers), sends to "me" (OWNER_NUMBER first — LID digits
+  never used as a number) or "here". Every failure returns the exact reason (not
+  replying / not a view-once / expired media / unresolved DM address / bytes sent
+  = zero) so confirmations are truthful and the guard has something real to check.
+  Reverses the round-4 "no new tool" stance deliberately: running the command
+  BLIND was what produced the fake "Done"s — the tool's real result is what makes
+  honesty enforceable on this flow;
+  (2) `plugins/vv.js` patched and shipped in the zip (13 files now): MEDIA_KEYS
+  scan + "wrapper counts as proof" — .vv/.vv me no longer false-negative on
+  wrapped view-onces;
+  (3) prompt: tools paragraph now directs "open this / vv it / send it to my dm"
+  asks to open_viewonce ("me" default, "here" only when said), never asking for a
+  link he's already replying to; the internals rule bans "Fixed it now" unless a
+  write_file/restart_bot call succeeded this turn.
+  Rig-verified: 7/7 open_viewonce branch tests (no-quote case, plain image
+  rejected, wrapper-without-flag recognized, LID address refusal, here
+  destination, no false sends, flag-only shape), 6/6 patched-vv branches (the
+  exact "not a view-once" regression now goes past detection), prompt checks
+  green (open_viewonce listed, view-once flow rule, no-fake-fix rule). Zip
+  75,764 B.

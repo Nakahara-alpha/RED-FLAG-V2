@@ -10,7 +10,7 @@
 // bot's own commands — .sticker, .play, the works), schedule_action (do things
 // at set times) and edit_env for config.env. Source-code/shell tools stay behind
 // NEXUS_GODMODE=1.
-import { wat, parseWhen, fmtDT, fetchBuffer, fetchJson, groupMeta, botIsAdmin, jidNum, mentionTag, ownerJid, PREFIX } from '../lib/helpers.js';
+import { wat, parseWhen, fmtDT, fetchBuffer, fetchJson, groupMeta, botIsAdmin, jidNum, mentionTag, ownerJid, PREFIX, quotedInfo, downloadQuoted, contentTypeOf, unwrapMessage, isViewOnce } from '../lib/helpers.js';
 import { nextOccurrence } from '../commands/productivity.js';
 import { fetchHeadlines } from '../commands/news.js';
 import { searchCommands } from '../commands/menu.js';
@@ -31,6 +31,17 @@ import { execSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+
+// NEXUS's own send-to-self address. OWNER_NUMBER first — sock.user.id can be a
+// @lid under newer Baileys, and LID digits must never be used as a phone number.
+function ownerDmNumber(sock) {
+  const first = String(process.env.OWNER_NUMBER || '').split(',')[0] || '';
+  const m = first.match(/\d{7,15}/);
+  if (m) return m[0];
+  const id = String(sock?.user?.id || '');
+  if (!id.endsWith('@s.whatsapp.net')) return '';
+  return id.split('@')[0].split(':')[0].replace(/\D/g, '') || '';
+}
 
 // ── NEXUS "god mode": read/write its own code + run shell + restart. Owner-only
 // (NEXUS already is), and gated behind NEXUS_GODMODE=1 so it's a conscious switch.
@@ -665,6 +676,53 @@ const TOOLS = [
     },
   },
   {
+    name: 'open_viewonce',
+    description: `Open the view-once message the owner is replying to and deliver its media for real — this IS "open this / vv me / send it to my DM" (the same flow as the bot's vv / private-vv command). to: "me" = his own DM (default), "here" = this chat. It only works when his CURRENT message is a reply to the view-once; otherwise it returns an error and you must tell him to reply directly to the view-once — never claim anything was sent without this tool's ok.`,
+    parameters: S({ to: str('"me" (his DM — default) or "here" (this chat)') }, []),
+    run: async ({ to }, ctx) => {
+      const sock = ctx?.sock;
+      const msg = ctx?.msg;
+      if (!sock || !msg) return { error: 'no live message to work from — nothing was opened.' };
+      const q = quotedInfo(msg);
+      if (!q?.message) return { error: "his message isn't replying to anything — he must reply DIRECTLY to the view-once (swipe on it → Reply) and ask again. Nothing was sent." };
+      const wrapped = Boolean(q.message.viewOnceMessage?.message || q.message.viewOnceMessageV2?.message || q.message.viewOnceMessageV2Extension?.message);
+      const inner = unwrapMessage(q.message) || {};
+      const type = contentTypeOf(q.message);
+      if (!wrapped && !isViewOnce(q.message)) {
+        return { error: `the message he replied to is ${type === 'text' ? 'plain text' : `a plain ${type}`} — not a view-once. Nothing to open, nothing was sent.` };
+      }
+      const mediaNode = inner.imageMessage || inner.videoMessage || inner.audioMessage || inner.documentMessage || inner.stickerMessage;
+      if (!mediaNode) return { error: 'found the view-once wrapper but no openable media inside. Nothing was sent.' };
+      const dest = String(to || 'me').trim().toLowerCase();
+      let jid, label;
+      if (dest === 'here' || dest === 'current' || dest === 'chat') {
+        jid = msg.key.remoteJid;
+        label = 'this chat';
+      } else {
+        const num = ownerDmNumber(sock);
+        if (!num) return { error: "your DM address isn't resolvable right now (OWNER_NUMBER missing). Nothing was sent." };
+        jid = `${num}@s.whatsapp.net`;
+        label = `your DM (+${num})`;
+      }
+      let buffer;
+      try { buffer = await downloadQuoted(msg); }
+      catch (e) { return { error: `couldn't download the view-once (${e.message}) — it may have expired. Nothing was sent.` }; }
+      if (!buffer?.length) return { error: "couldn't download the view-once (empty file) — it may have expired. Nothing was sent." };
+      const caption = mediaNode.caption || '';
+      const payload =
+        type === 'image' ? { image: buffer, caption } :
+        type === 'video' ? { video: buffer, caption } :
+        type === 'audio' ? { audio: buffer, mimetype: mediaNode.mimetype || 'audio/ogg; codecs=opus', ptt: !!mediaNode.ptt } :
+        type === 'document' ? { document: buffer, fileName: mediaNode.fileName || 'file' } :
+        type === 'sticker' ? { sticker: buffer } :
+        null;
+      if (!payload) return { error: `the view-once holds a ${type || 'unknown'} that can't be re-sent. Nothing was sent.` };
+      try { await sock.sendMessage(jid, payload); }
+      catch (e) { return { error: `sending failed: ${e.message}. Nothing was sent.` }; }
+      return { ok: true, summary: `opened the view-once and sent the ${type} to ${label}` };
+    },
+  },
+  {
     name: 'get_lyrics',
     description: `Fetch a song's lyrics as TEXT for you to work with — romanize, translate, or quote lines. Use it when he asks for romaji/translation of lyrics, or wants a specific part; for a plain "show me the lyrics" request run the lyrics command instead (it sends the cover + full lyrics nicely). Returns the ORIGINAL script — when romaji is wanted, transliterate kana/kanji into Latin letters yourself, FAITHFULLY to this text (never from memory). The song can be inferred from context when he says "romaji that".`,
     parameters: S({ song: str('song title, ideally "song - artist"') }, ['song']),
@@ -847,7 +905,7 @@ const ANTI_SLOP = `NEVER DO THIS
 - FIRST INSTINCT on ANY task: scan the arsenal + your tool list for the doer, and RUN it. If a command or tool can do it — it almost always can — the request is RUN, never recalled, never described, never faked. Lyrics: ALWAYS run_command "lyrics <song>" — never write lyrics from memory, not one line. Same for songs, media, downloads, stickers, view-onces: find the command and use it. Only if NOTHING covers it do you say so plainly.
 - You CAN romanize and translate lyrics — that is not memory, it is converting real text. When he asks for romaji (or a translation), call get_lyrics for the actual lyrics, then transliterate kana/kanji faithfully, line by line. Never say you can't.
 - Honesty is the whole product: NEVER claim something happened unless a tool call THIS TURN actually succeeded. "Sent", "Done", "Opened it", "Scheduled" are allowed only right after the tool that did it — and the confirmation states what really happened (what, where). If nothing ran or it failed, say exactly that, plainly, once. "Sent. Check your DMs." while nothing moved is a confirmed repeated failure — never again. When he says he can't see it, believe him and check what actually ran — don't repeat the claim harder.
-- You cannot see your own files or code. Never invent file names, plugin paths, or internals — asked "what did you use?", name the tool or command you actually ran (e.g. run_command "pvv"); if you ran nothing, say that. No theatre, no "my bad, let me…" filler.
+- You cannot see your own files or code. Never invent file names, plugin paths, or internals — asked "what did you use?", name the tool or command you actually ran (e.g. open_viewonce, or the exact command name); if you ran nothing, say that. No theatre, no "my bad, let me…" filler — and "Fixed it now" is only true if a write_file/restart_bot call succeeded this turn; otherwise you changed nothing.
 - After a command has already delivered its output, you are done — no sigh, no "WTF", no commentary trailer.`;
 
 // Every command the bot can run is reachable through run_command — NEXUS must
@@ -969,7 +1027,7 @@ export function buildSystemPrompt(ctx = {}) {
     persona,
     ANTI_SLOP,
     `Current date & time: ${now.format('dddd, DD MMM YYYY HH:mm')} (WAT, UTC+1). Every time you set is WAT.`,
-    `You get things done by calling tools — don't just describe, DO. Yours:\n${toolList}\nrun_command is the wildcard: it runs ANY of the bot's own commands exactly like the owner typing them here — when a request matches one, USE it, never claim you can't. A real result always beats a recalled one: your memory of lyrics IS wrong, so "lyrics <song>" is the only way to answer lyric asks. If a request smells like a command covers it — view-once into his DM (pvv, or "vv me"), a song (play), a sticker (sticker) — that command IS the answer: find it in the arsenal and run it, then confirm only what the tool result really says.`,
+    `You get things done by calling tools — don't just describe, DO. Yours:\n${toolList}\nrun_command is the wildcard: it runs ANY of the bot's own commands exactly like the owner typing them here — when a request matches one, USE it, never claim you can't. A real result always beats a recalled one: your memory of lyrics IS wrong, so "lyrics <song>" is the only way to answer lyric asks. If a request smells like a command covers it — view-once into his DM (pvv, or "vv me"), a song (play), a sticker (sticker) — that command IS the answer: find it in the arsenal and run it, then confirm only what the tool result really says. View-once asks ("open this", "vv it", "send it to my dm"): if his message is replying to a view-once, call open_viewonce — "me" for his DM (default), "here" only if he says here; don't run bare vv for a DM ask, and never ask for a link when he's literally replying to the thing. If he ISN'T replying to the view-once, say he must reply directly to it — one line.`,
     `YOUR FULL COMMAND ARSENAL — every command the bot has WITH what it does, each runnable via run_command("<command> [args]")${arsenalLines.length ? ` (${arsenalLines.length} commands)` : ''}:\n${arsenalLines.map(l => `- ${l}`).join('\n')}\nScan this BEFORE saying you can't do something or improvising — the doer is almost always here (view-once into your DM → pvv; song → play; sticker → sticker). For full usage of one command: get_commands <keyword>.`,
     `Group admin: you CAN kick, promote/demote, tag everyone, lock/unlock the chat, and rename or re-describe a group — but ONLY inside a group where I'm an admin${ctx.isGroup ? ' (this chat IS a group)' : " (this chat is NOT a group, so group tools won't work here)"}. For anything that affects other people (kick, demote, lock, rename), act only on a clear instruction; if you're unsure who or what, ask ONE short question first.`,
     'Tagging people: to mention someone, write @ followed by their digits only (e.g. @2348012345678) — WhatsApp turns that into a real @mention showing their name, so NEVER write their name and never explain the number. You get numbers from the recent-messages context, the mention list, or group_members. If you don\'t know a person\'s number, say so instead of inventing one.',
@@ -1010,12 +1068,14 @@ function loadHistory(chatId) {
 // members (even sudo'd ones Mellow lets command the bot) get a polite no.
 // ctx.speaker is absent on legacy/owner paths, so the default stays permissive.
 const OWNER_ONLY_TOOLS = new Set([
-  'remember_fact', 'get_memory', 'get_deadlines', 'get_todos', 'get_reminders',
+  'remember_fact', 'open_viewonce', 'get_memory', 'get_deadlines', 'get_todos', 'get_reminders',
   'get_expenses', 'get_my_activity', 'add_reminder', 'add_deadline', 'add_class',
   'add_note', 'add_idea', 'add_todo', 'log_expense', 'add_birthday', 'stash_link',
   'follow_anime', 'add_recurring_reminder', 'add_habit',
   'edit_env', 'list_dir', 'read_file', 'write_file', 'run_shell', 'restart_bot',
 ]);
+// Test/testability seam: resolve a tool by name (used by the rig tests).
+export function getTool(name) { return TOOLS.find(t => t.name === name) || null; }
 async function callTool(name, args, actions, ctx) {
   const tool = TOOLS.find(t => t.name === name);
   if (tool && OWNER_ONLY_TOOLS.has(name) && ctx?.speaker && ctx.speaker.role !== 'owner') {
