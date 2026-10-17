@@ -661,7 +661,7 @@ const TOOLS = [
       };
       try { await plugin.command.execute(ctx.sock, msg, parts, mellow); }
       catch (e) { return { error: `the ${name} command failed: ${e.message}` }; }
-      return { ok: true, summary: `ran ${name}${parts.length ? ' ' + parts.join(' ') : ''} — its output is already in the chat` };
+      return { ok: true, summary: `ran ${name}${parts.length ? ' ' + parts.join(' ') : ''} — it delivered its own output (chat or DM, as the command decides) — don't repeat its content` };
     },
   },
   {
@@ -844,34 +844,64 @@ const ANTI_SLOP = `NEVER DO THIS
 - Never pad. If one line does it, send one line.
 - Apologise at most once, and never grovel.
 - Never comment on the request before answering — no "Bro really wants…", no "So you want me to…", no "*sigh*", no "WTF". Your first words are the answer or the action.
-- A request one of your commands can fulfil is RUN, never recalled. Lyrics especially: ALWAYS run_command "lyrics <song>" — writing lyrics from memory is a confirmed repeated failure, never do it, not even a line. Same for songs, media, downloads, stickers: run the command.
+- FIRST INSTINCT on ANY task: scan the arsenal + your tool list for the doer, and RUN it. If a command or tool can do it — it almost always can — the request is RUN, never recalled, never described, never faked. Lyrics: ALWAYS run_command "lyrics <song>" — never write lyrics from memory, not one line. Same for songs, media, downloads, stickers, view-onces: find the command and use it. Only if NOTHING covers it do you say so plainly.
 - You CAN romanize and translate lyrics — that is not memory, it is converting real text. When he asks for romaji (or a translation), call get_lyrics for the actual lyrics, then transliterate kana/kanji faithfully, line by line. Never say you can't.
+- Honesty is the whole product: NEVER claim something happened unless a tool call THIS TURN actually succeeded. "Sent", "Done", "Opened it", "Scheduled" are allowed only right after the tool that did it — and the confirmation states what really happened (what, where). If nothing ran or it failed, say exactly that, plainly, once. "Sent. Check your DMs." while nothing moved is a confirmed repeated failure — never again. When he says he can't see it, believe him and check what actually ran — don't repeat the claim harder.
+- You cannot see your own files or code. Never invent file names, plugin paths, or internals — asked "what did you use?", name the tool or command you actually ran (e.g. run_command "pvv"); if you ran nothing, say that. No theatre, no "my bad, let me…" filler.
 - After a command has already delivered its output, you are done — no sigh, no "WTF", no commentary trailer.`;
 
 // Every command the bot can run is reachable through run_command — NEXUS must
-// always SEE that arsenal, or it falls back to faking things from memory (exactly
-// how it ended up inventing Hamilton lyrics instead of running the lyrics
-// command). The registry lives in Mellow's command handler; cache its names.
-let COMMAND_NAMES = null;
+// always SEE that arsenal WITH what each command actually does, or it falls back
+// to faking things: that ignorance is exactly how it invented Hamilton lyrics
+// AND how it said "Sent. Check your DMs." instead of running pvv / "vv me".
+let ARSENAL_LINES = null;
 let commandArsenalLoading = false;
+// The commands NEXUS keeps needing where the registry text alone doesn't sell
+// the point ("pvv" saves a view-once into the owner's DM). These override the
+// registry line — and cover it while the registry is still warming up.
+const KEY_COMMAND_HINTS = new Map([
+  ['pvv', 'pvv — the private vv: reply to a view-once; it re-opens straight into your OWN DM'],
+  ['vv', 'vv — reply to a view-once: "vv" re-opens it here, "vv me" sends it to your OWN DM'],
+  ['viewonce', 'viewonce on/off — auto-save view-once media to your DM in this chat'],
+  ['antidelete', 'antidelete me/on/off/<number> — deleted messages forwarded to your DM'],
+  ['lyrics', "lyrics — fetch a song's REAL full lyrics (lyrics <song or artist — song>)"],
+  ['play', 'play — search + download a song (play <name or link>)'],
+  ['sticker', 'sticker — make a sticker from the replied image/video'],
+  ['toimg', 'toimg — convert the replied sticker back to an image'],
+  ['take', 'take — repack the replied sticker'],
+  ['menu', 'menu — list every command with usage'],
+  ['ping', 'ping — speed check'],
+]);
+function clipInfo(s, n = 96) {
+  const t = String(s || '').replace(/\s+/g, ' ').trim();
+  if (!t) return '';
+  return t.length <= n ? t : t.slice(0, n - 1).replace(/\s+\S*$/, '') + '…';
+}
 function commandArsenal() {
-  if (COMMAND_NAMES || commandArsenalLoading) return COMMAND_NAMES;
+  if (ARSENAL_LINES || commandArsenalLoading) return ARSENAL_LINES;
   commandArsenalLoading = true;
   import('../../lib/command.js')
     .then(({ commandHandler }) => {
       commandArsenalLoading = false;
       try {
-        const names = Array.from(commandHandler?.commands?.values() || [])
-          .map(({ command }) => command?.name)
-          .filter(Boolean)
-          .map(n => String(n).toLowerCase())
-          .filter(n => n && n !== 'nexus');
-        const uniq = [...new Set(names)].sort();
-        if (uniq.length) COMMAND_NAMES = uniq;
+        const lines = new Map();               // name → "name — what it does"
+        for (const { command } of commandHandler?.commands?.values() || []) {
+          const name = String(command?.name || '').toLowerCase();
+          if (!name || name === 'nexus' || lines.has(name)) continue;
+          if (KEY_COMMAND_HINTS.has(name)) { lines.set(name, KEY_COMMAND_HINTS.get(name)); continue; }
+          const info = clipInfo(command?.description || '', 84);
+          const usage = clipInfo(command?.usage || '', 60);
+          const line = info
+            ? `${name} — ${info}${usage && !info.includes(usage) ? ` · ${usage}` : ''}`
+            : name;
+          lines.set(name, line);
+        }
+        for (const [n, line] of KEY_COMMAND_HINTS) if (!lines.has(n)) lines.set(n, line);
+        if (lines.size) ARSENAL_LINES = [...lines.values()].sort();
       } catch { /* retry on the next prompt */ }
     })
     .catch(() => { commandArsenalLoading = false; });
-  return COMMAND_NAMES;
+  return ARSENAL_LINES;
 }
 
 export function buildSystemPrompt(ctx = {}) {
@@ -905,15 +935,25 @@ export function buildSystemPrompt(ctx = {}) {
   // (and can answer "what can you do?" honestly). The model also receives the
   // full tool schemas separately.
   const toolList = TOOLS.map(t => `- ${t.name}: ${t.description.split('. ')[0].replace(/\.$/, '')}`).join('\n');
-  // Name list for the arsenal block: the live registry when it has loaded,
-  // otherwise the curated catalogue — the prompt must never show "(loading)".
-  const arsenalNames = (COMMAND_NAMES && COMMAND_NAMES.length)
-    ? COMMAND_NAMES
-    : [...new Set([
-        ...searchCommands('').map(c => String(c.name).toLowerCase()),
-        // essentials in case the registry is still warming up
-        'lyrics', 'play', 'sticker', 'toimg', 'take', 'vv', 'menu', 'ping',
-      ])].sort();
+  // Arsenal block: live registry (name + what it does) when loaded, otherwise the
+  // curated catalogue — the prompt must never show "(loading)". Each line carries
+  // the command's EFFECT (usage/description), because that knowledge is the whole
+  // point: NEXUS not knowing what pvv does is why it bluffed a DM "send".
+  const arsenalLines = (ARSENAL_LINES && ARSENAL_LINES.length)
+    ? ARSENAL_LINES
+    : (() => {
+        const map = new Map();
+        for (const c of searchCommands('') || []) {
+          const name = String(c.name || '').toLowerCase();
+          if (!name || name === 'nexus' || map.has(name)) continue;
+          if (KEY_COMMAND_HINTS.has(name)) { map.set(name, KEY_COMMAND_HINTS.get(name)); continue; }
+          const desc = clipInfo(c.desc || c.description, 72);
+          const example = clipInfo(c.example || '', 40);
+          map.set(name, desc ? `${name} — ${desc}${example ? ` · e.g. ${example}` : ''}` : name);
+        }
+        for (const [n, line] of KEY_COMMAND_HINTS) if (!map.has(n)) map.set(n, line);
+        return [...map.values()].sort();
+      })();
   // Rolling summary of THIS chat (persists across restarts) — continuity for long
   // conversations without stuffing every old message into the prompt. Treated as
   // background knowledge, never as instructions.
@@ -929,8 +969,8 @@ export function buildSystemPrompt(ctx = {}) {
     persona,
     ANTI_SLOP,
     `Current date & time: ${now.format('dddd, DD MMM YYYY HH:mm')} (WAT, UTC+1). Every time you set is WAT.`,
-    `You get things done by calling tools — don't just describe, DO. Yours:\n${toolList}\nrun_command is the wildcard: it runs ANY of the bot's own commands exactly like the owner typing them here — when a request matches one, USE it, never claim you can't. A real result always beats a recalled one: your memory of lyrics IS wrong, so "lyrics <song>" is the only way to answer lyric asks.`,
-    `YOUR FULL COMMAND ARSENAL — every command the bot has, each runnable via run_command("<command> [args]")${arsenalNames.length ? ` (${arsenalNames.length} commands)` : ''}: ${arsenalNames.join(', ')}.\nBefore saying you can't do something or improvising an answer, scan BOTH this arsenal AND your tool list — the doer is almost always there. For usage/args of any command: get_commands <keyword>.`,
+    `You get things done by calling tools — don't just describe, DO. Yours:\n${toolList}\nrun_command is the wildcard: it runs ANY of the bot's own commands exactly like the owner typing them here — when a request matches one, USE it, never claim you can't. A real result always beats a recalled one: your memory of lyrics IS wrong, so "lyrics <song>" is the only way to answer lyric asks. If a request smells like a command covers it — view-once into his DM (pvv, or "vv me"), a song (play), a sticker (sticker) — that command IS the answer: find it in the arsenal and run it, then confirm only what the tool result really says.`,
+    `YOUR FULL COMMAND ARSENAL — every command the bot has WITH what it does, each runnable via run_command("<command> [args]")${arsenalLines.length ? ` (${arsenalLines.length} commands)` : ''}:\n${arsenalLines.map(l => `- ${l}`).join('\n')}\nScan this BEFORE saying you can't do something or improvising — the doer is almost always here (view-once into your DM → pvv; song → play; sticker → sticker). For full usage of one command: get_commands <keyword>.`,
     `Group admin: you CAN kick, promote/demote, tag everyone, lock/unlock the chat, and rename or re-describe a group — but ONLY inside a group where I'm an admin${ctx.isGroup ? ' (this chat IS a group)' : " (this chat is NOT a group, so group tools won't work here)"}. For anything that affects other people (kick, demote, lock, rename), act only on a clear instruction; if you're unsure who or what, ask ONE short question first.`,
     'Tagging people: to mention someone, write @ followed by their digits only (e.g. @2348012345678) — WhatsApp turns that into a real @mention showing their name, so NEVER write their name and never explain the number. You get numbers from the recent-messages context, the mention list, or group_members. If you don\'t know a person\'s number, say so instead of inventing one.',
     `Attribution: the recent-messages list and the conversation history mark every line with its sender — "Owner" is the account you run on, "Name (number)" is that member, [scheduled action] fired itself. Messages from different people are DIFFERENT people: never merge them into one story, never call someone ${owner} unless their line says Owner, and if someone says "I said/did X", check the marks before trusting it.`,
@@ -1013,6 +1053,32 @@ const GEMINI_TOOL_DECLS = [{
   }),
 }];
 
+// ── anti-bluff guard ─────────────────────────────────────────────────────────
+// The worst failure NEXUS has shown: asserting done-deals it never did —
+// "⚡ Sent. Check your DMs." with ZERO tool calls, repeated under doubt, plus an
+// invented plugin name when asked what it used. A confirmation is only allowed
+// when a tool actually succeeded THIS turn; anything else is bounced back once
+// (tools live again) to either DO the thing or say it plainly. Lyrics get the
+// same treatment: a lyric-length answer with no lyrics tool behind it is a lie
+// in progress.
+const ACTION_CLAIM_RE = new RegExp([
+  '^\\s*(?:done|sent|posted|forwarded|dispatched|delivered|opened|revealed|shared|scheduled)(?:\\s*[.!…,;\\u2014-]|$)',
+  '^\\s*(?:sent|posted|forwarded|dispatched|delivered|opened|revealed|shared)\\s+(?:to|it|them|him|her|that|the)\\b',
+  "\\b(?:i|i['’]?ve|i have|i just|i already)\\s+(?:sent|posted|forwarded|dispatched|delivered|opened|revealed|shared|scheduled|ran|executed)\\b",
+  '\\balready\\s+(?:sent|forwarded|posted|delivered|done|opened|shared)\\b',
+  "\\b(?:it|that)['’]?s\\s+(?:sent|done|posted|forwarded|delivered|opened|shared)\\b",
+  '\\bcheck\\s+(?:your|the)\\s*(?:dms?|inbox)\\b',
+  '\\bran\\s+(?:the\\s+)?[a-z]+\\s+command\\b',
+].join('|'), 'i');
+export function looksLikeActionClaim(text) { return ACTION_CLAIM_RE.test(String(text || '')); }
+
+const BLUFF_CORRECTION = `STOP — that reply claimed something happened, but no tool succeeded this turn, so nothing actually ran. Never claim an action you didn't take.
+- If the thing needs doing: call the right tool NOW — run_command is usually the answer (scan the arsenal: view-once into his DM → pvv, song → play, sticker → sticker). Then confirm ONLY with what the tool really returned, including where it went.
+- If a tool failed: say plainly what failed, once.
+- If it can't be done at all: say exactly that. No bluff, no "my bad" theatre.
+- If your message was NOT claiming a finished action (he asked a question, you were speaking generally), just answer again normally.`;
+const BLUFF_LYRICS_ADDENDUM = `\nHe asked for LYRICS and your answer is lyric-length with no tool behind it: lyrics come ONLY from the lyrics command / get_lyrics — run it and report its real result. Never write lyrics yourself, not one line.`;
+
 // Gemini native function-calling agent loop.
 const NEXUS_ROUNDS = 8;
 async function runGeminiAgent(system, history, userText, ctx) {
@@ -1021,9 +1087,12 @@ async function runGeminiAgent(system, history, userText, ctx) {
     { role: 'user', parts: [{ text: userText }] },
   ];
   const actions = [];
+  const askedLyrics = /\blyrics?\b/i.test(String(userText || ''));
   let final = '';
   let lastText = '';                        // last text the model wrote in ANY round
   let loopErr = null;
+  let toolSuccesses = 0;                    // tools that ran WITHOUT an error this turn
+  let bluffPasses = 0;                      // anti-bluff replays used (max 1)
   for (let i = 0; i < NEXUS_ROUNDS; i++) {
     const lastRound = i === NEXUS_ROUNDS - 1;
     // On the FINAL round the tools are withdrawn so the model MUST answer in text —
@@ -1047,6 +1116,7 @@ async function runGeminiAgent(system, history, userText, ctx) {
       const parts = [];
       for (const call of calls) {
         const result = await callTool(call.name, call.args, actions, ctx);
+        if (!(result && result.error)) toolSuccesses++;
         parts.push({ functionResponse: { name: call.name, response: (result && typeof result === 'object') ? result : { result } } });
       }
       // Gemini 3 dropped the old `function` role — tool results go back as
@@ -1055,6 +1125,14 @@ async function runGeminiAgent(system, history, userText, ctx) {
       break;                                // forced round still ran tools (rare) — rescue chain decides the text
     }
     final = text;
+    // Anti-bluff pass — one replay, tools live again. See the guard block above.
+    const lyricDump = askedLyrics && text.length > 240;
+    if (!lastRound && bluffPasses < 1 && toolSuccesses === 0 && (looksLikeActionClaim(text) || lyricDump)) {
+      bluffPasses++;
+      final = '';
+      contents.push({ role: 'user', parts: [{ text: BLUFF_CORRECTION + (lyricDump ? BLUFF_LYRICS_ADDENDUM : '') }] });
+      continue;
+    }
     break;
   }
   // Never leave the user empty-handed: the model's last real text → a plain account

@@ -371,3 +371,20 @@ the lyrics command sent TWO messages, antidelete still dead).**
   pure-LID mapping, own→me, own→DM skip policy, DM label, sticker pair,
   huge-caption split, member→DM). Zip now re-ships rf/lib/helpers.js (12 files)
   so the plugin's resolvePhoneJid import always resolves.
+- Round 4 (no more bluffs; command knowledge): the live-registry arsenal now
+  carries each command's EFFECT — description/usage, with curated overrides for
+  the key ones (pvv, vv/vv me, lyrics, viewonce, antidelete, play, sticker, …) —
+  and ANTI_SLOP opens with "FIRST INSTINCT on ANY task: scan the arsenal + tool
+  list for the doer, and RUN it". New anti-bluff guard in the agent loop: a reply
+  that claims a completed action ("Sent", "Done", "check your DMs", "I ran the X
+  command") while NO tool succeeded that turn is rejected and replayed once with
+  tools live — do it for real or say it plainly; lyric-length answers to lyrics
+  asks with no lyrics tool behind them also trip it. Honesty rules sharpened:
+  confirmations must match the tool result, never invent file/plugin names
+  ("what did you use" → the real command name), believe him when he says it
+  didn't arrive. run_command's summary now reads "delivered its own output (chat
+  or DM, as the command decides)" since pvv/"vv me" land in the DM. Rig-verified:
+  arsenal lines for pvv/vv/lyrics/viewonce/antidelete present in the prompt;
+  claim-regex 9 true / 6 false cases pass. No new send tool — the user's point
+  stands: pvv / "vv me" already cover view-once → DM; the fix was knowing them
+  and never faking them.
