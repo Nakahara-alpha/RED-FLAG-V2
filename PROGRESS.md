@@ -307,5 +307,19 @@ in text; lastText rescue from any round; one retry on an empty candidate;
 mid-loop provider failure falls back to completed actions — kills the frequent
 "🤔 I didn't get a response — try rephrasing". Server logs from the first deploy
 show RF booting clean ([RF] hooks attached, summaries updating); the undici
-`invalid throwOnError` + antidelete `jidDecode` errors are Mellow-base-side
-(their save/antidelete paths), not RF.
+`invalid throwOnError` error is Mellow-base-side (their save path), not RF — the
+antidelete `jidDecode` one is fixed below.
+
+**Mellow plugin repairs (same deploy):** `plugins/antidelete.js` — deleted messages
+now actually forward: fixed a malformed self-jid build (`sock.user.id` without a
+device suffix produced `num@s.whatsapp.net@s.whatsapp.net` → jidDecode crash in
+relayMessage), an un-awaited async `isJid()` (a Promise is always truthy, so any
+config string became the "jid"), plus bare-number support and a null-jid guard
+with remoteJid fallback. `plugins/lyrics.js` + `lib/lyrics.js` — rewritten with no
+Genius key (their scraper 403s from datacenters): Deezer → iTunes for
+metadata/cover, LRCLIB → lyrics.ovh for lyrics (timestamps stripped, artist
+prefix removed); output respects WhatsApp's ~1024-char caption cap (long lyrics
+follow the artwork as a text message). The old `getLyrics` URL-encoded only the
+artist and returned the raw error string as "lyrics". Three new files now ship in
+the powerpack (9 files total). Verified locally: lyrics live-API test (LRCLIB hit
+1238 chars, query-only path, miss → null).
