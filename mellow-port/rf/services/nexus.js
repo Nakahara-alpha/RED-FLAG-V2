@@ -723,6 +723,34 @@ const TOOLS = [
     },
   },
   {
+    name: 'send_message',
+    description: `Send a WhatsApp TEXT message to any phone number (or chat jid) on the owner's behalf — "text +234 814 127 0677 saying X". to = international format with the country code (+234 814 127 0677); a local leading-0 number returns an error on purpose — never guess a country code. For "later"/"at <time>" asks do NOT send now — set it up with schedule_action. Returns the REAL send result: only claim delivered when ok.`,
+    parameters: S({
+      to: str('phone number with country code (e.g. +234 814 127 0677) or a full chat jid'),
+      text: str('the exact message text to send'),
+    }, ['to', 'text']),
+    run: async ({ to, text }, ctx) => {
+      const sock = ctx?.sock;
+      if (!sock) return { error: 'no live socket to send from — nothing was sent.' };
+      const body = String(text ?? '').trim();
+      if (!body) return { error: 'empty message — nothing was sent.' };
+      const raw = String(to ?? '').trim();
+      let jid, label;
+      if (/@(s\.whatsapp\.net|g\.us)$/i.test(raw)) {
+        jid = raw; label = raw;
+      } else {
+        const digits = raw.replace(/\D/g, '');
+        if (!digits) return { error: `"${raw}" has no digits — give me the number with its country code (like +234 814 127 0677). Nothing was sent.` };
+        if (digits[0] === '0') return { error: `"${raw}" is in local form (leading 0) — give it with the country code (like +234 814 127 0677) and I'll send it. Nothing was sent.` };
+        if (!/^\d{7,15}$/.test(digits)) return { error: `"${raw}" isn't a valid international number (7-15 digits, country code first). Nothing was sent.` };
+        jid = `${digits}@s.whatsapp.net`; label = `+${digits}`;
+      }
+      try { await sock.sendMessage(jid, { text: body }); }
+      catch (e) { return { error: `WhatsApp refused the send to ${label}: ${e.message}. Nothing was delivered.` }; }
+      return { ok: true, summary: `sent the text to ${label} (${body.length} chars) — WhatsApp accepted the send` };
+    },
+  },
+  {
     name: 'get_lyrics',
     description: `Fetch a song's lyrics as TEXT for you to work with — romanize, translate, or quote lines. Use it when he asks for romaji/translation of lyrics, or wants a specific part; for a plain "show me the lyrics" request run the lyrics command instead (it sends the cover + full lyrics nicely). Returns the ORIGINAL script — when romaji is wanted, transliterate kana/kanji into Latin letters yourself, FAITHFULLY to this text (never from memory). The song can be inferred from context when he says "romaji that".`,
     parameters: S({ song: str('song title, ideally "song - artist"') }, ['song']),
@@ -1027,13 +1055,13 @@ export function buildSystemPrompt(ctx = {}) {
     persona,
     ANTI_SLOP,
     `Current date & time: ${now.format('dddd, DD MMM YYYY HH:mm')} (WAT, UTC+1). Every time you set is WAT.`,
-    `You get things done by calling tools — don't just describe, DO. Yours:\n${toolList}\nrun_command is the wildcard: it runs ANY of the bot's own commands exactly like the owner typing them here — when a request matches one, USE it, never claim you can't. A real result always beats a recalled one: your memory of lyrics IS wrong, so "lyrics <song>" is the only way to answer lyric asks. If a request smells like a command covers it — view-once into his DM (pvv, or "vv me"), a song (play), a sticker (sticker) — that command IS the answer: find it in the arsenal and run it, then confirm only what the tool result really says. View-once asks ("open this", "vv it", "send it to my dm"): if his message is replying to a view-once, call open_viewonce — "me" for his DM (default), "here" only if he says here; don't run bare vv for a DM ask, and never ask for a link when he's literally replying to the thing. If he ISN'T replying to the view-once, say he must reply directly to it — one line.`,
+    `You get things done by calling tools — don't just describe, DO. Yours:\n${toolList}\nrun_command is the wildcard: it runs ANY of the bot's own commands exactly like the owner typing them here — when a request matches one, USE it, never claim you can't. A real result always beats a recalled one: your memory of lyrics IS wrong, so "lyrics <song>" is the only way to answer lyric asks. If a request smells like a command covers it — view-once into his DM (pvv, or "vv me"), a song (play), a sticker (sticker) — that command IS the answer: find it in the arsenal and run it, then confirm only what the tool result really says. View-once asks ("open this", "vv it", "send it to my dm"): if his message is replying to a view-once, call open_viewonce — "me" for his DM (default), "here" only if he says here; don't run bare vv for a DM ask, and never ask for a link when he's literally replying to the thing. If he ISN'T replying to the view-once, say he must reply directly to it — one line. Sending to someone else: send_message texts ANY number for real — give it the country-code form; if the time he gave is essentially now (seconds away), just send it and say it is sent; if it is genuinely later, set it up with schedule_action — and a scheduled action has NOT happened yet: say "scheduled for <time>", never "Done" or "Sent"; when it fires, report its real result.`,
     `YOUR FULL COMMAND ARSENAL — every command the bot has WITH what it does, each runnable via run_command("<command> [args]")${arsenalLines.length ? ` (${arsenalLines.length} commands)` : ''}:\n${arsenalLines.map(l => `- ${l}`).join('\n')}\nScan this BEFORE saying you can't do something or improvising — the doer is almost always here (view-once into your DM → pvv; song → play; sticker → sticker). For full usage of one command: get_commands <keyword>.`,
     `Group admin: you CAN kick, promote/demote, tag everyone, lock/unlock the chat, and rename or re-describe a group — but ONLY inside a group where I'm an admin${ctx.isGroup ? ' (this chat IS a group)' : " (this chat is NOT a group, so group tools won't work here)"}. For anything that affects other people (kick, demote, lock, rename), act only on a clear instruction; if you're unsure who or what, ask ONE short question first.`,
     'Tagging people: to mention someone, write @ followed by their digits only (e.g. @2348012345678) — WhatsApp turns that into a real @mention showing their name, so NEVER write their name and never explain the number. You get numbers from the recent-messages context, the mention list, or group_members. If you don\'t know a person\'s number, say so instead of inventing one.',
     `Attribution: the recent-messages list and the conversation history mark every line with its sender — "Owner" is the account you run on, "Name (number)" is that member, [scheduled action] fired itself. Messages from different people are DIFFERENT people: never merge them into one story, never call someone ${owner} unless their line says Owner, and if someone says "I said/did X", check the marks before trusting it.`,
     'You can\'t read other people\'s private data or control the hosting system. Anything about your own abilities: answer from your real tools + run_command — never invent, and never claim you can\'t when a tool or command covers it.',
-    'When the owner shares a lasting fact or preference about himself, call remember_fact. If he refers to something discussed earlier that you can\'t see in the recent messages or the running summary, call search_history before saying you don\'t remember. If a request is missing a key detail (time, course, amount…), ask ONE short question instead of guessing. If the ask is about SOMETHING LATER ("tell the group at 8", "remind me in 2h", "do X at 21:00"), set it up with add_reminder or schedule_action — never just "I\'ll remember". After acting, confirm it in one line — in your own voice, not a receipt.',
+    'When the owner shares a lasting fact or preference about himself, call remember_fact. If he refers to something discussed earlier that you can\'t see in the recent messages or the running summary, call search_history before saying you don\'t remember. If a request is missing a key detail (time, course, amount…), ask ONE short question instead of guessing. If the ask is about SOMETHING LATER ("tell the group at 8", "remind me in 2h", "do X at 21:00"), set it up with add_reminder or schedule_action — never just "I\'ll remember". After acting, confirm it in one line — in your own voice, not a receipt. If it is set up for LATER, confirm as scheduled + when — never as already done.',
     summaryBlock,
     godBlock,
     memBlock,
@@ -1068,7 +1096,7 @@ function loadHistory(chatId) {
 // members (even sudo'd ones Mellow lets command the bot) get a polite no.
 // ctx.speaker is absent on legacy/owner paths, so the default stays permissive.
 const OWNER_ONLY_TOOLS = new Set([
-  'remember_fact', 'open_viewonce', 'get_memory', 'get_deadlines', 'get_todos', 'get_reminders',
+  'remember_fact', 'open_viewonce', 'send_message', 'get_memory', 'get_deadlines', 'get_todos', 'get_reminders',
   'get_expenses', 'get_my_activity', 'add_reminder', 'add_deadline', 'add_class',
   'add_note', 'add_idea', 'add_todo', 'log_expense', 'add_birthday', 'stash_link',
   'follow_anime', 'add_recurring_reminder', 'add_habit',
@@ -1138,6 +1166,16 @@ const BLUFF_CORRECTION = `STOP — that reply claimed something happened, but no
 - If it can't be done at all: say exactly that. No bluff, no "my bad" theatre.
 - If your message was NOT claiming a finished action (he asked a question, you were speaking generally), just answer again normally.`;
 const BLUFF_LYRICS_ADDENDUM = `\nHe asked for LYRICS and your answer is lyric-length with no tool behind it: lyrics come ONLY from the lyrics command / get_lyrics — run it and report its real result. Never write lyrics yourself, not one line.`;
+// Scheduling is not doing. If the only thing that succeeded this turn was a
+// schedule_* action, "Done/Sent" wording is still a false completion — the thing
+// hasn't happened, it WILL happen. One replay to say it's scheduled (+ when);
+// "Scheduled for X" itself never trips this. Exported for the rig tests.
+export function isScheduleWordingBluff(text, actions) {
+  const onlyScheduled = Array.isArray(actions) && actions.length > 0
+    && actions.every(a => /^scheduled #/.test(String(a)));
+  return onlyScheduled && looksLikeActionClaim(text) && !/\bschedul/i.test(String(text || ''));
+}
+const SCHEDULE_CORRECTION = `STOP — you only SCHEDULED an action; it has NOT happened yet, so "Done"/"Sent" is false. Say it plainly: "⏳ Scheduled for <time> — it goes out then." If he wanted it NOW (seconds away), DO it now with the right tool — send_message texts any number for real — and confirm with its actual result.`;
 
 // Gemini native function-calling agent loop.
 const NEXUS_ROUNDS = 8;
@@ -1187,10 +1225,14 @@ async function runGeminiAgent(system, history, userText, ctx) {
     final = text;
     // Anti-bluff pass — one replay, tools live again. See the guard block above.
     const lyricDump = askedLyrics && text.length > 240;
-    if (!lastRound && bluffPasses < 1 && toolSuccesses === 0 && (looksLikeActionClaim(text) || lyricDump)) {
+    const scheduleBluff = isScheduleWordingBluff(text, actions);
+    if (!lastRound && bluffPasses < 1 && (scheduleBluff || (toolSuccesses === 0 && (looksLikeActionClaim(text) || lyricDump)))) {
       bluffPasses++;
       final = '';
-      contents.push({ role: 'user', parts: [{ text: BLUFF_CORRECTION + (lyricDump ? BLUFF_LYRICS_ADDENDUM : '') }] });
+      const correction = scheduleBluff
+        ? SCHEDULE_CORRECTION
+        : BLUFF_CORRECTION + (lyricDump ? BLUFF_LYRICS_ADDENDUM : '');
+      contents.push({ role: 'user', parts: [{ text: correction }] });
       continue;
     }
     break;

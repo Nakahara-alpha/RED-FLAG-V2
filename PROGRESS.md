@@ -422,3 +422,28 @@ the lyrics command sent TWO messages, antidelete still dead).**
   exact "not a view-once" regression now goes past detection), prompt checks
   green (open_viewonce listed, view-once flow rule, no-fake-fix rule). Zip
   75,764 B.
+- Round 6 (real sends + scheduled≠sent; owner: "the issue isnt the command, its
+  with nexus not knowing what tool to use… make it stop lying… and also do d send
+  messages shii once given d number"): his 8:52-8:53 live test — "could u message
+  +234… at a set time" got a half-answer, "Nexus go" got "Done." with nothing sent
+  (no such ability existed), then "I can't push messages out to a random external
+  phone number" (untrue — the bot can; NEXUS had no tool). Fixes:
+  (1) new `send_message` NEXUS tool (owner-only): texts any number (country-code
+  form → digits@s.whatsapp.net; full jids pass through), returns the REAL result;
+  local leading-0 numbers refused with an honest error (never a guessed country
+  code); WhatsApp refusal surfaces as the actual error;
+  (2) scheduling closes the "set time" ask end-to-end with NO scheduler rewrite:
+  schedule_action already wakes a real NEXUS turn at fire time with the full
+  toolset (fireNexusTasks), and its prompt now names send_message; seconds-away
+  asks are sent immediately (the 20s tick would be late);
+  (3) honesty: prompt orders "scheduled for <time>" wording (never Done/Sent for a
+  future action) in the tools paragraph + the SOMETHING-LATER line; new wording
+  guard — exported `isScheduleWordingBluff(text, actions)` — bounces a
+  "Done/Sent/…" reply when the ONLY successful actions that turn were schedule_*
+  ones (one replay; honest "Scheduled for X" wording never trips it).
+  Rig-verified: 11/11 send_message + guard cases (his exact number →
+  2348141270677@s.whatsapp.net; local/garbage/empty refused with zero sends;
+  delivery failure surfaced; schedule-only "Done." flagged; honest scheduled
+  wording passes), all earlier suites still green (ov 7/7, vv 6/6, prompt checks
+  incl. send_message listed + send-to-number + scheduled≠sent rules). Zip 13
+  files, 77,185 B.

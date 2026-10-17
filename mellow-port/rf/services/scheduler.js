@@ -279,7 +279,7 @@ async function fireNexusTasks(now) {
     try {
       const { askNexus } = await import('./nexus.js');
       const isGroup = t.chat_id.endsWith('@g.us');
-      const prompt = `[SCHEDULED ACTION firing now (${fmtDT(now)}) — there is no new message from the owner; you set this earlier and it is time. Carry it out with your tools (run_command can post anything the bot can do). Your FINAL TEXT below is posted to the chat as your message — make it exactly what should appear there; if a tool already posted everything, make it one short line.]\nTask: ${t.instruction}`;
+      const prompt = `[SCHEDULED ACTION firing now (${fmtDT(now)}) — there is no new message from the owner; you set this earlier and it is time. Carry it out with your tools (run_command posts anything the bot can do; send_message texts any number for real). Your FINAL TEXT below is posted to the chat as your message — make it exactly what should appear there; if a tool already posted everything, make it one short line.]\nTask: ${t.instruction}`;
       const { text } = await askNexus(prompt, {
         sock, chatId: t.chat_id, isGroup, scheduled: true,
         // Carry WHO created it: an owner-scheduled task may use owner-only tools;
