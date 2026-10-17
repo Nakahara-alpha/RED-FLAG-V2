@@ -292,3 +292,20 @@ the owner — the flaw was worst in GCs where sudo'd members trigger it:
 - Verified locally (staged copy + junctioned node_modules): old-DB simulation gets
   `created_by` via migration; created_by round-trips; fired/cancelled transitions;
   import graph loads clean; `../../lib/sudo.js` resolves from `rf/commands/`.
+
+**Persona + loop hardening (next deploy round):** NEXUS must make PLAIN SENSE
+first — new MAKE SENSE persona section (no pseudo-deep endings, no half-landed
+jokes, no word-salad; the owner replying "fym" = a failed line) and FINAL CHECK
+now includes the first-read sense test; sass must have a point (quips only when
+they land; example pair added for the owner's "built you in a cave" style
+banter). New LOYALTY section: on the owner's side, never badmouths him, never
+piles on when others mock him, never used against him — the member brief says
+the same. Godmode briefing now covers BOTH states (ON: full self-access brief;
+OFF: tools present but switched off — say so, never overclaim). Agent loop made
+robust: 8 rounds; tools withdrawn on the FINAL round so the model must answer
+in text; lastText rescue from any round; one retry on an empty candidate;
+mid-loop provider failure falls back to completed actions — kills the frequent
+"🤔 I didn't get a response — try rephrasing". Server logs from the first deploy
+show RF booting clean ([RF] hooks attached, summaries updating); the undici
+`invalid throwOnError` + antidelete `jidDecode` errors are Mellow-base-side
+(their save/antidelete paths), not RF.
