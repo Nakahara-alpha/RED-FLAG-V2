@@ -265,6 +265,7 @@ CREATE TABLE IF NOT EXISTS nexus_tasks (
   run_at      INTEGER NOT NULL,
   instruction TEXT NOT NULL,
   status      TEXT NOT NULL DEFAULT 'pending',   -- 'pending' | 'fired' | 'cancelled'
+  created_by  TEXT NOT NULL DEFAULT 'owner',     -- 'owner' | 'sudo' | 'member'
   created_at  INTEGER NOT NULL,
   fired_at    INTEGER
 );

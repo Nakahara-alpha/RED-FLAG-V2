@@ -34,6 +34,9 @@ export function getDb() {
     // so an old nexus_history that predates chat_id is upgraded before indexing.
     'ALTER TABLE nexus_history ADD COLUMN chat_id TEXT',
     'CREATE INDEX IF NOT EXISTS idx_nexus_history_chat ON nexus_history(chat_id, id)',
+    // scheduled NEXUS actions: remember WHO set them (a member's task may not use
+    // owner-only tools when it fires).
+    'ALTER TABLE nexus_tasks ADD COLUMN created_by TEXT',
   ];
   for (const m of migrations) {
     try { _db.exec(m); } catch { /* already applied */ }
@@ -644,9 +647,9 @@ export function clearNexusMemory() {
 }
 
 // -- NEXUS scheduled actions (NEXUS sets them itself; the scheduler fires them) --
-export function addNexusTask(chatId, runAt, instruction) {
-  return getDb().prepare("INSERT INTO nexus_tasks (chat_id,run_at,instruction,status,created_at) VALUES (?,?,?,'pending',?)")
-    .run(chatId, runAt, instruction, Date.now()).lastInsertRowid;
+export function addNexusTask(chatId, runAt, instruction, createdBy = 'owner') {
+  return getDb().prepare("INSERT INTO nexus_tasks (chat_id,run_at,instruction,status,created_at,created_by) VALUES (?,?,?,'pending',?,?)")
+    .run(chatId, runAt, instruction, Date.now(), createdBy).lastInsertRowid;
 }
 export function dueNexusTasks(now) {
   return getDb().prepare("SELECT * FROM nexus_tasks WHERE status='pending' AND run_at <= ? ORDER BY run_at ASC LIMIT 20").all(now);

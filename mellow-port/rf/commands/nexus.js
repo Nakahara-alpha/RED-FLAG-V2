@@ -3,7 +3,7 @@
 // through AgentRouter, and remembers context across messages. Owner-only.
 import { askNexus, nexusReady } from '../services/nexus.js';
 import { clearNexusHistory, listNexusMemory, deleteNexusMemory, clearNexusMemory, recentMsgs } from '../db/queries.js';
-import { reply, PREFIX, getText, jidNum, groupMeta } from '../lib/helpers.js';
+import { reply, PREFIX, getText, jidNum, groupMeta, ownerNumbers, senderPhoneJid, isOwnerMsg } from '../lib/helpers.js';
 
 // WhatsApp renders "@2348012345678" as a real tag ONLY if the payload also carries
 // that person's jid in `mentions`. NEXUS writes plain @<number> in its text, so map
@@ -23,20 +23,27 @@ export async function resolveMentions(sock, chatId, text, known = []) {
 }
 
 // Last few messages in this chat, so NEXUS knows what's being talked about and can
-// map a display name ("Moyin") to the number it must tag. Bounded to stay cheap.
+// map a display name ("Moyin") to the number it must tag. Every line is marked
+// with its REAL sender — groups have many people and NEXUS must keep them apart.
+// Bounded to stay cheap.
 function chatContext(chatId, limit = 15, charBudget = 1500) {
   const rows = recentMsgs(chatId, limit).filter(r => r.content);
   if (!rows.length) return '';
+  const ownerNums = new Set(ownerNumbers().map(jidNum));
   const lines = [];
   let budget = charBudget;
   for (let i = rows.length - 1; i >= 0; i--) {           // newest-first, keep what fits
     const r = rows[i];
-    const who = r.from_me ? 'Owner' : `${r.push_name || 'Unknown'} (${jidNum(r.sender)})`;
+    const who = r.from_me
+      ? 'Owner'
+      : ownerNums.has(jidNum(r.sender))
+        ? `Owner (${r.push_name || 'another device'})`
+        : `${r.push_name || 'Unknown'} (${jidNum(r.sender)})`;
     const line = `${who}: ${String(r.content).slice(0, 200)}`;
     if ((budget -= line.length) < 0) break;
     lines.unshift(line);
   }
-  return lines.length ? `[Recent messages in this chat, oldest first:\n${lines.join('\n')}\n]` : '';
+  return lines.length ? `[Recent messages in this chat, oldest first — each line names its sender; different lines can be DIFFERENT people:\n${lines.join('\n')}\n]` : '';
 }
 
 async function handleNexus(sock, msg, args, mellow) {
@@ -79,7 +86,25 @@ async function handleNexus(sock, msg, args, mellow) {
   try {
     const chatId = msg.key.remoteJid;
     const ctxInfo = msg.message?.extendedTextMessage?.contextInfo;
-    // If the owner is REPLYING to a message, feed that message to NEXUS as context
+    // WHO is talking? Groups can have sudo'd members using NEXUS — never assume
+    // the speaker is the owner. isOwnerMsg covers fromMe (the bot runs on the
+    // owner's account) + OWNER_NUMBER, LID-safe; everyone else is a member.
+    const speakerJid = senderPhoneJid(msg, sock) || msg.key.remoteJid;
+    const isOwner = isOwnerMsg(msg, sock);
+    let isSudoMember = false;
+    if (!isOwner) {
+      try {
+        const { isSudo } = await import('../../lib/sudo.js');
+        isSudoMember = [speakerJid, msg.key?.participant, msg.key?.participantAlt]
+          .filter(Boolean).some(j => isSudo(j));
+      } catch { /* sudo list unavailable — treat as a regular member */ }
+    }
+    const speaker = {
+      jid: speakerJid,
+      name: (mellow?.pushname || '').trim() || (isOwner ? (process.env.OWNER_NAME || 'Owner') : jidNum(speakerJid)),
+      role: isOwner ? 'owner' : (isSudoMember ? 'sudo' : 'member'),
+    };
+    // If they're REPLYING to a message, feed that message to NEXUS as context
     // so "nexus translate" / "nexus what does this mean" works on the quoted text.
     // Mentions / reply-target: pass the EXACT jids so group actions (kick/promote)
     // hit the right person — a mention is a @lid/number NEXUS can't resolve itself.
@@ -87,11 +112,11 @@ async function handleNexus(sock, msg, args, mellow) {
     const quotedText = quoted ? (getText(quoted) || '').trim() : '';
     const mentions = [...new Set([...(ctxInfo?.mentionedJid || []), ...(ctxInfo?.participant ? [ctxInfo.participant] : [])])];
     let prompt = text;
-    if (quotedText) prompt = `[The owner is replying to this message:\n"""\n${quotedText.slice(0, 2000)}\n"""]\n\n${prompt}`;
+    if (quotedText) prompt = `[${speaker.name} is replying to this message:\n"""\n${quotedText.slice(0, 2000)}\n"""]\n\n${prompt}`;
     if (mentions.length) prompt = `[Members @mentioned in this message: ${mentions.map(jidNum).join(', ')}]\n${prompt}`;
     const convo = chatContext(chatId);
     if (convo) prompt = `${convo}\n\n${prompt}`;
-    const { text: answer } = await askNexus(prompt, { sock, msg, mellow, chatId, isGroup: chatId.endsWith('@g.us'), mentions });
+    const { text: answer } = await askNexus(prompt, { sock, msg, mellow, chatId, isGroup: chatId.endsWith('@g.us'), mentions, speaker });
     const out = `⚡ ${answer}`;
     return reply(sock, msg, { text: out, mentions: await resolveMentions(sock, chatId, out, mentions) });
   } catch (err) {

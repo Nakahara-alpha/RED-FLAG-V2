@@ -270,3 +270,25 @@ Mellow dispatch end-to-end through `plugins/rf-nexus.js` with mellow forwarded;
 exact `../../lib/command.js` specifier resolves from `rf/services/`.
 
 **Deploy artifact:** `mellow-port/nexus-powerpack.zip` (+ container-index.js inside).
+
+**People-awareness fix (same deploy):** NEXUS no longer assumes every speaker is
+the owner — the flaw was worst in GCs where sudo'd members trigger it:
+- Speaker identity threaded through `handleNexus` → `askNexus` ctx (`speaker:
+  { jid, name, role }`; role = owner | sudo | member via `isOwnerMsg` + Mellow's
+  `isSudo`, lazily imported so a missing sudo module can't break it). Group context
+  lines are sender-marked ("Owner (name)" / "Name (number)"), and the reply-context
+  block says WHO is replying instead of "the owner is replying".
+- `buildSystemPrompt` gained a speaker block: owner → usual dynamic; member →
+  friendly, sharp NEXUS (no owner-style roasts/"bro"/faked shared history, no
+  reciting the owner's private facts); scheduled fires state nobody is speaking.
+- History + rolling summary now record who said what ("[Name (member)] …"), and the
+  summarizer is told to attribute correctly — previously every user turn was
+  relabelled "Owner:" in the summary, which compounded the confusion.
+- `OWNER_ONLY_TOOLS` guard in `callTool`: members (even sudo) may chat, run bot
+  commands, schedule actions and use group tools — but cannot touch owner private
+  data (memory, expenses, todos, deadlines, reminders, notes…) or self-access
+  (edit_env, code file/shell/restart). `nexus_tasks.created_by` (schema column +
+  ALTER migration for live DBs) carries that limit into fired scheduled actions.
+- Verified locally (staged copy + junctioned node_modules): old-DB simulation gets
+  `created_by` via migration; created_by round-trips; fired/cancelled transitions;
+  import graph loads clean; `../../lib/sudo.js` resolves from `rf/commands/`.
