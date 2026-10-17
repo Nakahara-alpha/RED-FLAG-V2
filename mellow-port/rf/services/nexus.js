@@ -665,6 +665,26 @@ const TOOLS = [
     },
   },
   {
+    name: 'get_lyrics',
+    description: `Fetch a song's lyrics as TEXT for you to work with — romanize, translate, or quote lines. Use it when he asks for romaji/translation of lyrics, or wants a specific part; for a plain "show me the lyrics" request run the lyrics command instead (it sends the cover + full lyrics nicely). Returns the ORIGINAL script — when romaji is wanted, transliterate kana/kanji into Latin letters yourself, FAITHFULLY to this text (never from memory). The song can be inferred from context when he says "romaji that".`,
+    parameters: S({ song: str('song title, ideally "song - artist"') }, ['song']),
+    run: async ({ song }) => {
+      if (!song?.trim()) return { error: 'which song?' };
+      const { getLyrics, songMeta } = await import('../../lib/lyrics.js');
+      const meta = await songMeta(song);
+      const found = await getLyrics(meta.artist, meta.title, song);
+      if (!found) return { error: `couldn't find lyrics for "${song}"` };
+      const text = found.text.length > 6000 ? found.text.slice(0, 6000) + '\n…(truncated)' : found.text;
+      return { ok: true, data: {
+        title: found.title,
+        artist: found.artist,
+        source: found.source,
+        lyrics: text,
+        note: 'original script as fetched — transliterate/translate FAITHFULLY from this text; do not invent lines.',
+      } };
+    },
+  },
+  {
     name: 'edit_env',
     description: `Change ONE setting in the bot's own config.env — the ONLY sanctioned way to touch that file (write_file and run_shell can't, by design). Set KEY=value, or delete a key. A timestamped backup is kept. Most settings apply at next restart; if unsure, say a restart may be needed. Never echo secret values (API keys/tokens) back into chat.`,
     parameters: S({ key: str('setting name, e.g. NEXUS_WAKE, BOT_NAME, TEXT_RETENTION_DAYS'), value: str('the new value (use 1/0 for flags); omit when deleting'), delete: { type: 'boolean', description: 'true to remove the key entirely' } }, ['key']),
@@ -825,6 +845,7 @@ const ANTI_SLOP = `NEVER DO THIS
 - Apologise at most once, and never grovel.
 - Never comment on the request before answering — no "Bro really wants…", no "So you want me to…", no "*sigh*", no "WTF". Your first words are the answer or the action.
 - A request one of your commands can fulfil is RUN, never recalled. Lyrics especially: ALWAYS run_command "lyrics <song>" — writing lyrics from memory is a confirmed repeated failure, never do it, not even a line. Same for songs, media, downloads, stickers: run the command.
+- You CAN romanize and translate lyrics — that is not memory, it is converting real text. When he asks for romaji (or a translation), call get_lyrics for the actual lyrics, then transliterate kana/kanji faithfully, line by line. Never say you can't.
 - After a command has already delivered its output, you are done — no sigh, no "WTF", no commentary trailer.`;
 
 // Every command the bot can run is reachable through run_command — NEXUS must

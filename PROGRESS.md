@@ -352,3 +352,12 @@ the lyrics command sent TWO messages, antidelete still dead).**
   events never reach it), calling the same core — so the owner deleting his own
   message forwards too.
 - Powerpack now 11 files (adds `rf/services/rfhooks.js`, `lib/store.js`).
+- Round 3.1 (romaji fix): `lib/lyrics.js` exports `songMeta` (moved out of the
+  plugin) and now prefers vocal entries over `(inst)`/karaoke ones when picking
+  the LRCLIB hit; NEXUS gained a `get_lyrics` tool that returns the actual fetched
+  text (≤6000 chars) so it can romanize kana/kanji, translate, or quote lines.
+  The prompt states plainly that romanizing/translating fetched text is NOT
+  "writing from memory" and that it must never claim it can't. Rig-verified: the
+  tool is listed in the prompt and the capability rule present (108-command
+  arsenal at test time); live JP test: 夜に駆ける — YOASOBI (kana lyrics + Deezer
+  cover, vocal entry after the inst-filter).
