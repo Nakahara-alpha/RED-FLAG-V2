@@ -1,5 +1,6 @@
-import {execSync, spawn, spawnSync} from "child_process";
-import {existsSync, mkdir, writeFileSync} from "fs";
+import {execSync, spawn} from "child_process";
+import {existsSync, mkdir, readdirSync, writeFileSync} from "fs";
+import os from "os";
 import path from "path";
 const SESSION_ID = '870f5232ee5e8e07a48c1561a202ec3b';
 
@@ -71,6 +72,28 @@ const installDependencies = () => {
     console.error(`Error installing dependencies: ${err.message}`);
   }
 };
+
+// RED FLAG: free the cached junk so the panel's small disk quota (OptikLink free =
+// 4 GB total) can't fill up again. Runs every boot, before and after any install:
+//  - `yarn cache clean` + `npm cache clean --force`: package tarball caches live
+//    under /home/container (~/.cache/yarn, ~/.npm) so they count against the
+//    quota — they can silently grow to hundreds of MB / 1 GB+.
+//  - PM2 never rotates its logs by default (~/.pm2/logs/*.log grow forever), so
+//    truncate them (safe even if a log file is currently open).
+// All steps are best-effort: failure never blocks the boot.
+const cleanupDisk = () => {
+  console.log("[RF] cleaning caches + PM2 logs to keep the disk quota healthy...");
+  try { execSync("yarn cache clean", {stdio: "ignore"}); } catch {}
+  try { execSync("npm cache clean --force", {stdio: "ignore"}); } catch {}
+  try {
+    const pm2Logs = path.join(os.homedir(), ".pm2", "logs");
+    if (existsSync(pm2Logs)) {
+      for (const f of readdirSync(pm2Logs)) {
+        if (f.endsWith(".log")) writeFileSync(path.join(pm2Logs, f), "");
+      }
+    }
+  } catch {}
+};
 const cloneRepo = () => {
   return new Promise((resolve, reject) => {
     const cloneResult = spawn("git", ["clone", "https://github.com/DemmyJay-99/Mellow-MD.git", "mellow-md"], {
@@ -107,14 +130,22 @@ const checkDependencies = () => {
     process.exit(1);
   }
 
-  const result = spawnSync("yarn", ["check", "--verify-tree"], {
-    cwd: "mellow-md",
-    stdio: "inherit",
-  });
-  if(result.status !== 0) {
-    console.log('Some dependencies are incorrectly installed')
-    installDependencies()
+  // RED FLAG: `yarn check --verify-tree` always failed here — the install runs
+  // with NODE_ENV=production (devDeps like eslint are skipped), so the check
+  // saw them "missing" and force-reinstalled all ~519 packages on EVERY boot.
+  // That churned the disk caches (filling the 4 GB quota) and wasted minutes.
+  // Verify the pieces the bot actually needs instead.
+  const markers = [
+    "mellow-md/node_modules/.yarn-integrity",
+    "mellow-md/node_modules/@whiskeysockets/baileys/package.json",
+    "mellow-md/node_modules/.bin/pm2",
+  ];
+  if (markers.every((m) => existsSync(path.resolve(m)))) {
+    console.log("Dependencies OK (skipping install).");
+    return;
   }
+  console.log("Dependencies missing or incomplete - installing...");
+  installDependencies();
 };
 
 const mellowPath = "./mellow-md";
@@ -128,8 +159,11 @@ const packageJsonPathExists = existsSync(packageJsonPath);
   if (!mellowPathExists || !packageJsonPathExists) {
     await cloneRepo()
     checkDependencies()
+    cleanupDisk()
   } else {
+    cleanupDisk();        // free space BEFORE any verify/install can run
     checkDependencies();
+    cleanupDisk();        // clear whatever the install just added to the caches
     applyRf();
     startPm2();
   }

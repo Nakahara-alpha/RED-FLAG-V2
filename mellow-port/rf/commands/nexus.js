@@ -9,7 +9,7 @@ import { reply, PREFIX, getText, jidNum, groupMeta } from '../lib/helpers.js';
 // that person's jid in `mentions`. NEXUS writes plain @<number> in its text, so map
 // every @number in the reply back to a real jid (mention list first, then the group
 // roster — which covers the @lid vs @s.whatsapp.net split).
-async function resolveMentions(sock, chatId, text, known = []) {
+export async function resolveMentions(sock, chatId, text, known = []) {
   const nums = [...new Set((String(text).match(/@(\d{5,})/g) || []).map(s => s.slice(1)))];
   if (!nums.length) return [];
   const pool = [...known];
@@ -39,7 +39,7 @@ function chatContext(chatId, limit = 15, charBudget = 1500) {
   return lines.length ? `[Recent messages in this chat, oldest first:\n${lines.join('\n')}\n]` : '';
 }
 
-async function handleNexus(sock, msg, args) {
+async function handleNexus(sock, msg, args, mellow) {
   const sub = (args[0] || '').toLowerCase();
 
   if (sub === 'reset') {
@@ -91,7 +91,7 @@ async function handleNexus(sock, msg, args) {
     if (mentions.length) prompt = `[Members @mentioned in this message: ${mentions.map(jidNum).join(', ')}]\n${prompt}`;
     const convo = chatContext(chatId);
     if (convo) prompt = `${convo}\n\n${prompt}`;
-    const { text: answer } = await askNexus(prompt, { sock, chatId, isGroup: chatId.endsWith('@g.us'), mentions });
+    const { text: answer } = await askNexus(prompt, { sock, msg, mellow, chatId, isGroup: chatId.endsWith('@g.us'), mentions });
     const out = `⚡ ${answer}`;
     return reply(sock, msg, { text: out, mentions: await resolveMentions(sock, chatId, out, mentions) });
   } catch (err) {

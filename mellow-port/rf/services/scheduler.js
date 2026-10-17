@@ -15,8 +15,10 @@ import {
   listMonitors, updateMonitor,
   listBirthdays,
   dueAnime, bumpAnimeNext,
+  dueNexusTasks, markNexusTask,
 } from '../db/queries.js';
 import { nextOccurrence } from '../commands/productivity.js';
+import { resolveMentions } from '../commands/nexus.js';
 import { airingBetween, animeById } from './anime.js';
 import { fmtDT, fmtDuration, fetchJson, dmOwner, PREFIX } from '../lib/helpers.js';
 
@@ -98,6 +100,7 @@ async function tick() {
   try {
     try { await flushBootNotes(); } catch (e) { console.error('[RF] boot-notes:', e); }
     try { await fireScheduledMessages(now); } catch (e) { console.error('[RF] sched-msgs:', e); }
+    try { await fireNexusTasks(now); } catch (e) { console.error('[RF] nexus-tasks:', e); }
     try { await fireReminders(now); } catch (e) { console.error('[RF] reminders:', e); }
     try { await fireDeadlineReminders(now); } catch (e) { console.error('[RF] deadline-reminders:', e); }
     try { await fireHabits(now); } catch (e) { console.error('[RF] habits:', e); }
@@ -261,6 +264,29 @@ async function fireScheduledMessages(now) {
     } catch (err) {
       console.error(`[RF] scheduled #${row.id} failed:`, err.message);
       markScheduled(row.id, 'failed');
+    }
+  }
+}
+
+// ── NEXUS scheduled actions (NEXUS sets these itself via schedule_action) ────
+// At fire time NEXUS is woken with the instruction and runs a REAL turn: it can
+// post here, run commands, tag people, DM him — then its final text goes out as
+// the message. Marked fired BEFORE the turn (at-most-once: never double-post a
+// command output if a later step fails).
+async function fireNexusTasks(now) {
+  for (const t of dueNexusTasks(now)) {
+    markNexusTask(t.id, 'fired');
+    try {
+      const { askNexus } = await import('./nexus.js');
+      const isGroup = t.chat_id.endsWith('@g.us');
+      const prompt = `[SCHEDULED ACTION firing now (${fmtDT(now)}) — there is no new message from the owner; you set this earlier and it is time. Carry it out with your tools (run_command can post anything the bot can do). Your FINAL TEXT below is posted to the chat as your message — make it exactly what should appear there; if a tool already posted everything, make it one short line.]\nTask: ${t.instruction}`;
+      const { text } = await askNexus(prompt, { sock, chatId: t.chat_id, isGroup, scheduled: true });
+      if (text && !text.startsWith('🤔')) {
+        const mentions = await resolveMentions(sock, t.chat_id, text).catch(() => []);
+        await sock.sendMessage(t.chat_id, { text, ...(mentions.length ? { mentions } : {}) });
+      }
+    } catch (e) {
+      console.error(`[RF] nexus-task #${t.id} failed:`, e.message);
     }
   }
 }

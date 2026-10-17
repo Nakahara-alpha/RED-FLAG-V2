@@ -87,6 +87,16 @@ function ensureDeps(codeChanged) {
   return true;
 }
 
+// ── 2b. keep the panel's (small) disk clean ──────────────────────────────────
+// npm's cache lives inside the container volume (~/.npm → /home/container/.npm),
+// so on small quotas (OptikLink free = 4 GB) it silently eats hundreds of MB.
+// Clear it every boot: costs nothing when already empty, only a re-download if
+// npm install ever has to run again. Best-effort — never blocks the boot.
+function cleanCaches() {
+  log('cleaning the npm cache…');
+  run('npm', ['cache', 'clean', '--force']);
+}
+
 // ── 3. config.env ────────────────────────────────────────────────────────────
 function ensureConfig() {
   const cfg = path.join(ROOT, 'config.env');
@@ -136,6 +146,7 @@ async function main() {
   let codeChanged = false;
   try { codeChanged = gitUpdate(); } catch (e) { log(`update step error (continuing): ${e.message}`); }
   ensureDeps(codeChanged);
+  cleanCaches();
   patchBaileys();
   ensureConfig();
   log('launching the bot…');

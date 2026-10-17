@@ -642,3 +642,21 @@ export function deleteNexusMemory(id) {
 export function clearNexusMemory() {
   return getDb().prepare('DELETE FROM nexus_memory').run().changes;
 }
+
+// -- NEXUS scheduled actions (NEXUS sets them itself; the scheduler fires them) --
+export function addNexusTask(chatId, runAt, instruction) {
+  return getDb().prepare("INSERT INTO nexus_tasks (chat_id,run_at,instruction,status,created_at) VALUES (?,?,?,'pending',?)")
+    .run(chatId, runAt, instruction, Date.now()).lastInsertRowid;
+}
+export function dueNexusTasks(now) {
+  return getDb().prepare("SELECT * FROM nexus_tasks WHERE status='pending' AND run_at <= ? ORDER BY run_at ASC LIMIT 20").all(now);
+}
+export function markNexusTask(id, status = 'fired') {
+  getDb().prepare('UPDATE nexus_tasks SET status=?, fired_at=? WHERE id=?').run(status, Date.now(), id);
+}
+export function listNexusTasks(limit = 20) {
+  return getDb().prepare("SELECT * FROM nexus_tasks WHERE status='pending' ORDER BY run_at ASC LIMIT ?").all(limit);
+}
+export function cancelNexusTask(id) {
+  return getDb().prepare("UPDATE nexus_tasks SET status='cancelled' WHERE id=? AND status='pending'").run(id).changes;
+}

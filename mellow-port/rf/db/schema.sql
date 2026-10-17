@@ -257,3 +257,15 @@ CREATE TABLE IF NOT EXISTS nexus_summary (
   version    INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL DEFAULT 0
 );
+-- Scheduled NEXUS actions: at run_at, NEXUS is woken with `instruction` and
+-- carries it out in chat_id (the chat it was scheduled from, or the owner DM).
+CREATE TABLE IF NOT EXISTS nexus_tasks (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_id     TEXT NOT NULL,
+  run_at      INTEGER NOT NULL,
+  instruction TEXT NOT NULL,
+  status      TEXT NOT NULL DEFAULT 'pending',   -- 'pending' | 'fired' | 'cancelled'
+  created_at  INTEGER NOT NULL,
+  fired_at    INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_nexus_tasks_due ON nexus_tasks(status, run_at);

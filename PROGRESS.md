@@ -231,3 +231,42 @@ Open with: *"Read PROGRESS.md. We're deploying stock Mellow-MD and porting RED F
 V2's features (NEXUS first) as Mellow plugins. Start by fetching the Mellow-MD repo
 and explaining its plugin API, then plan the NEXUS port."* Everything referenced
 above is in this repo at `main` / `0cad71e`.
+
+---
+
+## 10. MELLOW-PORT STATUS (Oct 2026) — NEXUS POWERPACK + boot fix
+
+Deployment = stock Mellow-MD + `mellow-port/` staging (see `mellow-port/README.md`).
+Deploys are MANUAL uploads via the OptikLink panel — no GitHub pushes. The server's
+live `rf/services/nexus.js` + `rf/commands/nexus.js` were copied back into
+`mellow-port/` on Oct 17 (server = source of truth) and extended there.
+
+**NEXUS powerpack (this update):**
+- `run_command` — NEXUS dispatches ANY bot command through Mellow's `commandHandler`
+  (`commandHandler.getCommand(name).command.execute(sock, msg, args, mellow)`),
+  threaded with the REAL trigger msg + mellow so replied-media commands (sticker,
+  toimg, play) work; synthetic msg/mellow stand-ins when fired from the scheduler.
+  Blocks nexus/nx recursion. `plugins/rf-nexus.js` now forwards `mellow` (required);
+  the wake-word patch already passed mellow.
+- `schedule_action` / `scheduled_actions` / `cancel_scheduled_action` — new
+  `nexus_tasks` table (schema.sql runs every boot, so old DBs get it too — no
+  migration needed). `scheduler.js` `fireNexusTasks()` wakes NEXUS at fire time and
+  posts its final text to the target chat (at-most-once: marked fired BEFORE the turn).
+- `edit_env` — key-scoped config.env editor (timestamped backup, live process.env
+  apply). Refuses `NEXUS_GODMODE` (owner flips that one by hand). Not godmode-gated.
+- Persona: REGISTER BY SITUATION + THE SASS STAYS + FINAL CHECK updated (formal
+  when needed, sass kept); ANTI_SLOP now mandates WhatsApp-only formatting and bans
+  LaTeX/markdown maths. Tool-call rounds 4 → 6.
+- `askNexus` ctx is now `{ sock, msg, mellow, chatId, isGroup, mentions }`.
+
+**Boot-loop fix:** `mellow-port/container-index.js` (→ `/home/container/index.js`)
+cleans yarn/npm caches + truncates PM2 logs and checks dependency MARKER files
+instead of `yarn check --verify-tree` — stops the every-boot force reinstall that
+filled the disk quota.
+
+**Verified locally (staged copy + junctioned node_modules):** nexus_tasks CRUD;
+import graph `scheduler → commands/nexus → services/nexus` loads clean (no cycles);
+Mellow dispatch end-to-end through `plugins/rf-nexus.js` with mellow forwarded;
+exact `../../lib/command.js` specifier resolves from `rf/services/`.
+
+**Deploy artifact:** `mellow-port/nexus-powerpack.zip` (+ container-index.js inside).
