@@ -1,6 +1,7 @@
 import { readData, writeData, isJid } from "../lib/index.js";
 import { explicitLog, print } from "../lib/log.js";
 import store from "../lib/store.js";
+import { fmtDT, groupMeta, jidNum, resolvePhoneJid } from "../rf/lib/helpers.js";
 import { downloadContentFromMessage } from "@whiskeysockets/baileys";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -72,34 +73,109 @@ async function fetchMedia(original) {
   }
 }
 
+// ── details block ("🗑️ *Anti-delete*" announcements) ──────────────────────────
+// Every forward says WHO sent it, WHERE, and WHEN it was sent vs deleted (WAT
+// via fmtDT). The number is recovered from the key's @s.whatsapp.net alternative
+// (or the LID↔PN mapping) since groups are increasingly LID-addressed.
+async function senderNumber(original, sock) {
+  const k = original?.key || {};
+  if (k.fromMe) return ownerPn() || selfPn(sock) || "";
+  const cands = [k.participantAlt, k.participant, k.remoteJidAlt, k.remoteJid]
+    .filter((j) => typeof j === "string" && !j.endsWith("@g.us") && !j.endsWith("@newsletter"));
+  let jid = cands.find((j) => j.endsWith("@s.whatsapp.net")) || cands.find((j) => j.endsWith("@lid")) || cands[0] || "";
+  if (jid.endsWith("@lid")) jid = await resolvePhoneJid(sock, jid);
+  // Never print LID digits as a phone number — only a real PN jid counts.
+  if (!jid.endsWith("@s.whatsapp.net")) return "";
+  const n = jidNum(jid);
+  return /^\d{7,15}$/.test(n) ? n : "";
+}
+
+// messageTimestamp arrives as seconds, milliseconds, or a protobuf Long.
+function sentMs(original) {
+  const t = original?.messageTimestamp;
+  const sec = Number(t?.low ?? t ?? 0);
+  if (!Number.isFinite(sec) || sec <= 0) return null;
+  return sec > 1e12 ? sec : sec * 1000;
+}
+
+async function detailsHeader(original, sock) {
+  const num = await senderNumber(original, sock);
+  const name = String(original?.pushName || "").trim();
+  const who = num ? (name ? `${name} (+${num})` : `+${num}`) : (name || "unknown");
+  const chat = String(original?.key?.remoteJid || "");
+  let place = "DM";
+  if (chat.endsWith("@g.us")) {
+    let subject = "";
+    try { subject = (await groupMeta(sock, chat))?.subject || ""; } catch { /* label degrades gracefully */ }
+    place = subject ? `group "${subject}"` : "group";
+  } else if (chat.endsWith("@s.whatsapp.net")) {
+    const n = jidNum(chat);
+    place = /^\d{7,15}$/.test(n) ? `DM with +${n}` : "DM";
+  }
+  const sent = sentMs(original);
+  const when = sent
+    ? `sent ${fmtDT(sent)}, deleted ${fmtDT(Date.now())}`
+    : `deleted ${fmtDT(Date.now())}`;
+  return `🗑️ *Anti-delete*\n\n👤 ${who}\n📍 ${place}\n🕒 ${when}`;
+}
+
+// Captions can't carry everything — a long deleted post with media gets split
+// (details, then media, then the text) instead of an oversized caption.
+const CAPTION_BUDGET = 3400;
+
 async function sendDeleted(sock, jid, original, msgID) {
   let media = null;
   if (["image", "video", "sticker", "document", "audio"].includes(original.mediaType)) {
     media = await fetchMedia(original);
   }
+  const header = await detailsHeader(original, sock);
+  const content = String(original.content || "");
+  const quoted = content ? `${header}\n\n💬 ${content}` : header;
+  const tooBig = quoted.length > CAPTION_BUDGET;
   try {
     if (original.mediaType === "image" && media) {
-      await sock.sendMessage(jid, { image: media, caption: original.content || "" });
+      if (!tooBig) {
+        await sock.sendMessage(jid, { image: media, caption: quoted });
+      } else {
+        await sock.sendMessage(jid, { text: header });
+        await sock.sendMessage(jid, { image: media });
+        if (content) await sock.sendMessage(jid, { text: `💬 ${content}` });
+      }
     } else if (original.mediaType === "video" && media) {
-      await sock.sendMessage(jid, { video: media, caption: original.content || "" });
-    } else if (original.mediaType === "sticker" && media) {
-      await sock.sendMessage(jid, { sticker: media });
+      if (!tooBig) {
+        await sock.sendMessage(jid, { video: media, caption: quoted });
+      } else {
+        await sock.sendMessage(jid, { text: header });
+        await sock.sendMessage(jid, { video: media });
+        if (content) await sock.sendMessage(jid, { text: `💬 ${content}` });
+      }
     } else if (original.mediaType === "document" && media) {
-      await sock.sendMessage(jid, {
-        document: media,
-        caption: original.content || "",
-        fileName: original.fileName,
-        mimetype: original.mimeType,
-      });
+      if (!tooBig) {
+        await sock.sendMessage(jid, {
+          document: media,
+          caption: quoted,
+          fileName: original.fileName,
+          mimetype: original.mimeType,
+        });
+      } else {
+        await sock.sendMessage(jid, { text: header });
+        await sock.sendMessage(jid, { document: media, fileName: original.fileName, mimetype: original.mimeType });
+        if (content) await sock.sendMessage(jid, { text: `💬 ${content}` });
+      }
+    } else if (original.mediaType === "sticker" && media) {
+      // Stickers and audio render no captions — details go first as their own message.
+      await sock.sendMessage(jid, { text: quoted });
+      await sock.sendMessage(jid, { sticker: media });
     } else if (original.mediaType === "audio" && media) {
+      await sock.sendMessage(jid, { text: quoted });
       await sock.sendMessage(jid, { audio: media, ptt: original.audioPtt || false });
+    } else if (content) {
+      // Plain text — or a media message whose bytes couldn't be recovered.
+      await sock.sendMessage(jid, { text: quoted });
+    } else if (original.mediaType) {
+      await sock.sendMessage(jid, { text: `${header}\n\n💬 _the deleted ${original.mediaType} couldn't be recovered_` });
     } else {
-      // Text — or media whose bytes couldn't be recovered either way.
-      const text =
-        original.content ||
-        (original.mediaType ? `🗑️ A deleted _${original.mediaType}_ couldn't be recovered.` : "");
-      if (!text) return false;
-      await sock.sendMessage(jid, { text });
+      return false;
     }
     explicitLog(`antidelete: forwarded deleted ${original.mediaType || "text"} (${msgID}) to ${jid}`);
     return true;

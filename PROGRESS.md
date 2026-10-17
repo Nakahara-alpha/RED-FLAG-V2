@@ -361,3 +361,13 @@ the lyrics command sent TWO messages, antidelete still dead).**
   tool is listed in the prompt and the capability rule present (108-command
   arsenal at test time); live JP test: 夜に駆ける — YOASOBI (kana lyrics + Deezer
   cover, vocal entry after the inst-filter).
+- Round 3.2 (antidelete details block): every forward now carries the full
+  announcement format — "🗑️ *Anti-delete*", sender name + phone number (from the
+  key's PN alt or the LID↔PN mapping; LID digits are never passed off as a phone
+  number), the chat (group subject or "DM with +number"), and sent/deleted times
+  in WAT via fmtDT — with the deleted content under "💬". Stickers/audio (no
+  captions) get the details as a leading text message; oversized media captions
+  split into details / media / text. 8-case rig simulation passed (group LID+alt,
+  pure-LID mapping, own→me, own→DM skip policy, DM label, sticker pair,
+  huge-caption split, member→DM). Zip now re-ships rf/lib/helpers.js (12 files)
+  so the plugin's resolvePhoneJid import always resolves.
