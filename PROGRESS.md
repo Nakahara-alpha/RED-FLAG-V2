@@ -501,3 +501,17 @@ the lyrics command sent TWO messages, antidelete still dead).**
   existing stickers). config.env updated to the stylized "BY RED FLAG, RED FLAG"
   pair; the OptikLink panel env must be updated too (restart to apply).
   Zip rebuilt: 79,836 B (15 entries, markers verified).
+- Pinterest round (Oct 18): new plugins/rf-pinterest.js — ".p <query> [count]"
+  sends Pinterest images, ".p sticker <query> [count]" makes stickers (max 50,
+  batched 5 with 1.2s gaps). Sources: official Pinterest API when
+  PINTEREST_ACCESS_TOKEN / PINTEREST_APP_ID+SECRET is set (client-credentials
+  token cached ~25d), else Bing's index of Pinterest pins (verified live: 85
+  unique jjba pinimg URLs across pages; /originals/ -> /736x/ CDN swap verified,
+  download + conversion verified). Sticker metadata = stock STICKER_PACKNAME
+  parity so .p stickers match .s stickers. Owner-only (ban-risk guard; one line
+  to flip). plugins/ping.js patched to free the ".p" alias (ping/pong/latency
+  unchanged). Mellow blocks anon Pinterest search as botspam (is_unauth_botspam_asn
+  true even after full cookie session) — hence the Bing-index interim; official
+  API leg auto-engages when the app/beta access lands. Rig: pinterest-test.mjs
+  ALL GREEN 25/25 — real download -> real sticker conversion + full execute()
+  dry-runs (sticker mode, image mode, usage). Zip rebuilt: 85,580 B.
