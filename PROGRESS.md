@@ -515,3 +515,32 @@ the lyrics command sent TWO messages, antidelete still dead).**
   API leg auto-engages when the app/beta access lands. Rig: pinterest-test.mjs
   ALL GREEN 25/25 — real download -> real sticker conversion + full execute()
   dry-runs (sticker mode, image mode, usage). Zip rebuilt: 85,580 B.
+- Round 8 (Oct 18, live-test fallout — owner: "NEXUS SHOULD NEVER EVER SPEAK PIDGIN",
+  "how many times do we have to work on its tool knowledge", plus a sticker count
+  bug: "tell it 10 → 9, 'only 9 available', 20 → 18"):
+  (1) PIDGIN KILLED AT THE SOURCE: the persona itself taught it (style list said
+  "Nigerian expressions", the LANGUAGE line said "echo a little", and a few-shot
+  example literally opened with "Omo WHAT 😭") — style line now demands clean
+  plain English, LANGUAGE LAW replaced the echo line, the example was
+  de-pidginized, ANTI_SLOP carries a hard banned-words law ("Omo", "abeg",
+  "wahala", "wetin", "sha", "sabi", "dey", "na so", "e choke", "no vex", "jare",
+  "oyibo"), and the agent loop got a pidgin replay guard (exported containsPidgin;
+  tight unambiguous markers only, false-positive-tested) — one bounce + rewrite in
+  clean English before anything can send (applies to scheduled fires too).
+  (2) TOOL KNOWLEDGE: "gimme 20 jjba stickers" now maps to `p sticker jjba 20` —
+  'p' added to KEY_COMMAND_HINTS ("no attachment needed"), the 'sticker' hint now
+  says it needs a replied image, run_command description + tools paragraph +
+  arsenal guidance all carry the keyword-pics/stickers examples, and ANTI_SLOP
+  now says: if a command returned a usage/error line because you ran it without
+  its prerequisite, own the slip in one line — never a roast (the "Bro expects 20
+  stickers from thin air" incident).
+  (3) COUNT BUG FIXED: dead pinimg URLs shrank results silently (download nulls
+  weren't counted, and the source pool was sized to exactly `want` — 1 bad URL =
+  9 of 10, 2 bad = 18 of 20). Now: overfetch (want + 25% + 4, cap 80), batch take
+  = remaining need, download failures counted, backfill from the pool until the
+  count is met — exact counts. Plus an in-plugin owner guard (fromMe check) since
+  run_command bypasses Mellow's ownerOnly gate — a member asking NEXUS for a
+  sticker flood gets refused.
+  Rig: pinterest-test 26/26 (new: EXACTLY 4 stickers sent, member-caller blocked),
+  nx-prompt-test all green (language law, p hint, sticker needs-media hint, + 15
+  pidgin regex cases). Zip rebuilt: 87,349 B (17 entries, markers verified).

@@ -201,6 +201,12 @@ export default {
   ownerOnly: true,
   execute: async (sock, msg, args, mellow = {}) => {
     const chatID = mellow?.chatID || msg?.key?.remoteJid;
+    // run_command can dispatch plugins without Mellow's owner gate — enforce the
+    // owner-only rule here too (a member asking NEXUS for a 50-sticker flood
+    // would otherwise bypass it).
+    if (mellow?.fromMe === false) {
+      return sock.sendMessage(chatID, { text: "That one's owner-only." }, { quoted: msg });
+    }
     const words = (Array.isArray(args) ? args : String(args || "").split(/\s+/)).filter(Boolean);
     let rest = words.slice();
     let stickerMode = false;
@@ -230,16 +236,19 @@ export default {
       : Math.min(Math.max(count || IMG_DEFAULT, 1), IMG_CAP);
 
     // 1) official API when configured, 2) Bing index of Pinterest, else say so.
+    // Overfetch candidates: some pinimg URLs are dead or fail conversion, and the
+    // command must still deliver the asked-for count instead of coming up short.
+    const sourceWanted = Math.min(want + Math.ceil(want / 4) + 4, 80);
     let urls = [];
     try {
-      const api = await pinterestApiUrls(query, want);
+      const api = await pinterestApiUrls(query, sourceWanted);
       if (api) urls = api;
     } catch (err) {
       console.error("pinterest api:", err?.message || err);
     }
     if (!urls.length) {
       try {
-        urls = await bingUrls(query, want);
+        urls = await bingUrls(query, sourceWanted);
       } catch (err) {
         console.error("pinterest bing:", err?.message || err);
       }
@@ -266,9 +275,11 @@ export default {
     let failed = 0;
     let quotedOnce = false;
     let idx = 0;
-    while (idx < urls.length && sent + failed < want) {
-      const batch = urls.slice(idx, idx + BATCH);
-      idx += BATCH;
+    while (idx < urls.length && sent < want) {
+      // only fetch what's still needed — dead URLs get backfilled from the
+      // overfetched pool by later batches instead of shrinking the result
+      const batch = urls.slice(idx, idx + Math.min(BATCH, want - sent));
+      idx += batch.length;
       const raws = [];
       const got = await Promise.all(
         batch.map((u) =>
@@ -278,9 +289,12 @@ export default {
           }),
         ),
       );
-      for (const b of got) if (b) raws.push(b);
+      for (const b of got) {
+        if (b) raws.push(b);
+        else failed++; // dead URL — the pool backfills it
+      }
       for (const raw of raws) {
-        if (sent + failed >= want) break;
+        if (sent >= want) break;
         let payload = null;
         if (stickerMode) {
           let sticker = null;
@@ -312,7 +326,7 @@ export default {
           failed++;
         }
       }
-      if (idx < urls.length && sent + failed < want) await sleep(BATCH_GAP_MS);
+      if (idx < urls.length && sent < want) await sleep(BATCH_GAP_MS);
     }
 
     if (sent === 0) {
