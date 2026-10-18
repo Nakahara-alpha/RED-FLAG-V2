@@ -617,17 +617,19 @@ the lyrics command sent TWO messages, antidelete still dead).**
   now rejected too, while normal wide memes still pass). Sticker mode now
   overfetches ~6x the ask + 20 (cap 240, Bing paging deepened to first=350) so
   ratio-rejected pins are backfilled from a deep pool instead of shrinking the
-  result. Live re-test: "naruto" 10 -> 10, 20 -> 20 (previously 6/10 with 11
-  skipped). pinterest-test 37/37 (16:10 + 16:9 + 21:9 rejected; 4:5, 5:4, 3:2,
-  1.55 accepted unchanged; EXACTLY 4 dry-run).
+  result. Bing's 236x/474x thumbnails are upgraded to 736x pins before download,
+  so the sticker source is sharp instead of a postage stamp. Live re-test:
+  "naruto" 10 -> 10, 20 -> 20 (previously 6/10 with 11
+  skipped). pinterest-test 40/40 (16:10 + 16:9 + 21:9 rejected; 4:5, 5:4, 3:2,
+  1.55 accepted unchanged; 236x/474x -> 736x; EXACTLY 4 dry-run).
   (3) LID NORMALIZED EVERYWHERE A NUMBER APPEARS, not just the prompt: pins
   store/list/get now resolve sender LIDs; scheduled-message list, chat exports,
   search-history labels, get_my_activity labels, get_group_activity numbers,
   group kick/promote/demote result summaries, run_command captured-send targets
   and send_message labels all resolve LID→PN. (Mentions still go out in the
   chat's addressing form by design.)
-  Rig: vis 19/19, pinterest 37/37, nx-prompt all green (new sticker-vision rule),
+  Rig: vis 19/19, pinterest 40/40, nx-prompt all green (new sticker-vision rule),
   sm 11/11, ov 7/7, vv 6/6, ad-test all scenarios; syntax checks pass. Live .p
   re-test: "naruto" 10 -> 10 stickers and 20 -> 20 (deep-pool backfill + tighter
-  wallpaper gate). Zip rebuilt: 107,426 B (32 entries, 23 product files — adds
+  wallpaper gate). Zip rebuilt: 107,602 B (32 entries, 23 product files — adds
   rf/commands/pins.js + rf/commands/chat-tools.js; markers verified).

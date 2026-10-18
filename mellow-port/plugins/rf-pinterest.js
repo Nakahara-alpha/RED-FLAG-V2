@@ -56,12 +56,15 @@ export function extractPinimgUrls(html) {
 }
 
 // Same pin, smaller file: the CDN serves any size segment for a given hash
-// (/originals/, /1200x/, /736x/, /564x/, /236x/...).
+// (/originals/, /1200x/, /736x/, /564x/, /474x/, /236x/...). Bing's `murl`
+// entries are often 236x/474x thumbnails; upgrade those to 736x so stickers are
+// made from a sharp source instead of being upscaled from a postage stamp.
 export function pinimgSized(url) {
   return String(url)
     .split("?")[0]
     .replace(/\/originals\//, "/736x/")
-    .replace(/\/orig\//, "/736x/");
+    .replace(/\/orig\//, "/736x/")
+    .replace(/\/(?:236x|474x|564x|600x)\//, "/736x/");
 }
 
 // Official API items: single image or multiple_images → first usable image URL.
