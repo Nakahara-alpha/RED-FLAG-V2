@@ -544,3 +544,56 @@ the lyrics command sent TWO messages, antidelete still dead).**
   Rig: pinterest-test 26/26 (new: EXACTLY 4 stickers sent, member-caller blocked),
   nx-prompt-test all green (language law, p hint, sticker needs-media hint, + 15
   pidgin regex cases). Zip rebuilt: 87,349 B (17 entries, markers verified).
+- Round 8.1 (Oct 18, owner issue: wallpapers were being filtered into stickers):
+  squareForSticker now REJECTS wallpapers/posters outright - only images with an
+  x:y ratio in 0.8-1.6 qualify (16:9 / 9:16 / 2:3 / 3:4 / 21:9 all rejected,
+  never cropped); skipped images are backfilled from the overfetched pool so
+  counts stay exact; honest messaging ("All N pins were wallpapers/posters...",
+  "Only X sticker-shaped image(s) - Y wallpaper(s) skipped"). Accepted images get
+  a sharp attention-crop (subject in frame, not dead center). Rig: pinterest-test
+  36/36 (10 ratio cases + live dry-run EXACTLY 4 with the filter active).
+  Zip rebuilt: 88,512 B (superseded by Round 9's rebuild below).
+- Round 9 (Oct 18, owner issues: "nexus says done after running commands without
+  checking", "why couldnt nexus block him, or even delsudo him", "open a view
+  once ... gimme d image right there not check d contents", sudo limits ("promote,
+  remove ppl from d gc, change d gc name, view memory or other shii"), and "the
+  lid rn is rly inefficient" (Demmy: "Normalize lid to pn" / "extract lid from
+  the mention and send to the lid")):
+  (1) SUDO WALL: new rf/lib/sudo-guard.js (SUDO_BLOCKED set: kick/remove/promote/
+  demote/mute/unmute/add/leave/invite/gcname/gcdesc/addpp/rmpp/revoke/delete/
+  warn/warnreset/setsudo/delsudo/setvar/delvar/getvar/allvars/plugin/delplugin/
+  edit/restart/update/block/unblock/enable/disable/autostatus). Enforced at TWO
+  layers: patched lib/handlers.js (typed commands - sudo gets "That one's
+  owner-only.") AND NEXUS run_command (AI asks hit the same wall); group_kick/
+  promote/demote/setting/update_info added to OWNER_ONLY_TOOLS; ".nexus memory/
+  forget/reset" now owner-gated in the command; member/sudo prompt turns get a
+  facts COUNT + privacy wall instead of the fact dump. handlers.js also matches
+  sudo entries across @lid vs PN forms (mapping lookup) so LID groups can't
+  silently de-sudo someone.
+  (2) COMMANDS ARE VERIFIED NOW: run_command captures the command's real replies
+  (temporary sock.sendMessage window) and returns them; a refusal/usage/error
+  reply ("Provide a valid number", "Admin only", "Failed...") comes back as an
+  ERROR so the anti-bluff guard bounces "Done." and NEXUS fixes the target or
+  tells the truth. Prompt law added: VERIFY before you speak; block/unblock is
+  account-level and works in ANY chat (DMs too) - "this chat isn't a group so I
+  can't block" is dead.
+  (3) block.js/unblock.js patched: @lid mentions resolve to the real phone number
+  (normaliseJidToPN) before updateBlockStatus, honest "couldn't resolve" message.
+  setsudo.js/delsudo.js: accept "<number>" args (previously reply/mention only),
+  resolve LIDs, and setsudo stores BOTH forms (phone + @lid via getLIDForPN) so
+  sudo sticks regardless of addressing form.
+  (4) open_viewonce: description + prompt now say the DELIVERABLE is the media -
+  "open" = send it (DM default, "here" on request); never answer an open-ask
+  with a description of the contents.
+  (5) LID->PN NORMALIZATION: resolvePhoneJid now caches; speaker labels, recent-
+  messages context, quoted-author names, mention labels, group_members output,
+  and group tool targeting (resolveTarget/resolveParticipant) all use resolved
+  phone numbers; resolveMentions indexes every pool jid under BOTH digit-forms so
+  mentions go out in the chat's addressing form (PN digits -> the @lid, as Demmy
+  suggested). LID digits are never dressed as phone numbers.
+  Rig: nx-prompt-test expanded (38 sudo cases, 18 refusal cases, memory privacy
+  member/sudo/owner, 5 LID mention-resolution cases, handler-gate file check) -
+  ALL GREEN; pinterest 36/36; vis 14/14; sm 11/11; ov 7/7; vv 6/6; ad-test 8/8
+  scenarios (rig lib stubs recreated). Zip rebuilt: 100,445 B (33 entries, 21
+  product files incl. lib/handlers.js + rf/lib/sudo-guard.js + 4 patched plugins;
+  markers verified).

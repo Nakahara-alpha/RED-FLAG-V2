@@ -17,7 +17,10 @@
 //
 // Sticker name/author come from STICKER_PACKNAME exactly like the stock .s
 // command (pack,author — missing author falls back to the stock default), so
-// .p stickers look identical to every other sticker the bot makes.
+// .p stickers look identical to every other sticker the bot makes. Framing is
+// not stock: wallpaper-shaped images (extreme aspect ratios) are REJECTED
+// outright and backfilled from the pool, and accepted images are pre-squared
+// with sharp's ATTENTION crop (subject in frame, not the dead centre).
 import { StickerTypes } from "stickers-formatter";
 
 const UA =
@@ -176,6 +179,53 @@ async function fetchImage(url) {
   return buf;
 }
 
+// Sticker-mode framing. Two rules:
+//   1. Wallpapers don't get accepted at all. Only images whose width:height
+//      ratio sits in the sticker window (0.8–1.6 — 4:5 through 8:5) qualify;
+//      everything else (9:16 phone walls at 0.56, 2:3 posters at 0.67, 16:9
+//      desktops at 1.78, 21:9 ultrawides…) is REJECTED — the caller skips it
+//      and backfills from the overfetched pool.
+//   2. Accepted images are pre-squared with sharp's ATTENTION crop (locks onto
+//      the busiest region — usually the subject/face) so the converter's own
+//      centre cover-crop becomes a no-op.
+// Returns a square JPEG buffer, null for wallpaper-shaped images, or the raw
+// bytes when sharp is unavailable/can't decode (better unframed than skipped).
+export const STICKER_MIN_RATIO = 0.8; // 4:5 — anything taller = wallpaper/poster
+export const STICKER_MAX_RATIO = 1.6; // 8:5 — anything wider = wallpaper
+let _sharp = null;
+async function getSharp() {
+  if (_sharp !== null) return _sharp || null;
+  try {
+    const m = await import("sharp");
+    _sharp = m.default || m;
+  } catch {
+    _sharp = false;
+  }
+  return _sharp || null;
+}
+export async function squareForSticker(raw) {
+  const sharp = await getSharp();
+  if (!sharp) return raw;
+  try {
+    const meta = await sharp(raw).metadata();
+    const w = meta.width || 0;
+    const h = meta.height || 0;
+    if (w && h) {
+      const ratio = w / h;
+      if (ratio < STICKER_MIN_RATIO || ratio > STICKER_MAX_RATIO) {
+        return null; // wallpaper-shaped — not sticker material
+      }
+    }
+    return await sharp(raw)
+      .resize(512, 512, { fit: "cover", position: sharp.strategy.attention })
+      .jpeg({ quality: 85 })
+      .toBuffer();
+  } catch (err) {
+    console.error("pinterest smart-crop:", err?.message || err);
+    return raw;
+  }
+}
+
 async function getStickerId() {
   try {
     const m = await import("../lib/id.js");
@@ -195,7 +245,7 @@ export default {
   aliases: ["pinterest", "pint"],
   description: "Pinterest images & stickers by keyword (.p jjba / .p sticker jjba 50)",
   category: "Media",
-  usage: ".p <query> [count]  |  .p sticker <query> [count]  (max 30 images / 50 stickers)",
+  usage: ".p <query> [count]  |  .p sticker <query> [count]  (max 30 images / 50 stickers; wallpapers skipped)",
   // Owner/sudo only for now: a 50-sticker flood open to a whole group is a
   // fast way to get the number rate-limited. Flip this one line to open it.
   ownerOnly: true,
@@ -226,7 +276,7 @@ export default {
           text:
             "Usage:\n" +
             "• .p <query> [count] — Pinterest images\n" +
-            "• .p sticker <query> [count] — stickers (max 50)",
+            "• .p sticker <query> [count] — stickers; wallpapers/posters skipped (max 50)",
         },
         { quoted: msg },
       );
@@ -273,6 +323,7 @@ export default {
 
     let sent = 0;
     let failed = 0;
+    let skipped = 0; // wallpaper-shaped images rejected in sticker mode
     let quotedOnce = false;
     let idx = 0;
     while (idx < urls.length && sent < want) {
@@ -299,7 +350,12 @@ export default {
         if (stickerMode) {
           let sticker = null;
           try {
-            sticker = await createSticker(raw, {
+            const squared = await squareForSticker(raw);
+            if (!squared) {
+              skipped++; // wallpaper-shaped — backfill from the pool instead
+              continue;
+            }
+            sticker = await createSticker(squared, {
               pack,
               author,
               type: StickerTypes.CROPPED,
@@ -333,18 +389,22 @@ export default {
       return sock.sendMessage(
         chatID,
         {
-          text: `Found ${urls.length} pins for *${query}* but couldn't ${
-            stickerMode ? "build or send any stickers" : "send the images"
-          } this time.`,
+          text: skipped
+            ? `All ${urls.length} pins for *${query}* were wallpapers/posters — nothing sticker-shaped. Try a different search.`
+            : `Found ${urls.length} pins for *${query}* but couldn't ${
+                stickerMode ? "build or send any stickers" : "send the images"
+              } this time.`,
         },
         { quoted: msg },
       );
     }
     if (sent < want) {
       const text =
-        !failed && idx >= urls.length
-          ? `Only ${sent} ${stickerMode ? "stickers" : "images"} available for *${query}*.`
-          : `Done — ${sent} sent, ${failed} failed.`;
+        !failed && skipped
+          ? `Only ${sent} sticker-shaped image${sent === 1 ? "" : "s"} for *${query}* — ${skipped} wallpaper${skipped === 1 ? "" : "s"} skipped.`
+          : !failed && idx >= urls.length
+            ? `Only ${sent} ${stickerMode ? "stickers" : "images"} available for *${query}*.`
+            : `Done — ${sent} sent, ${failed} failed.`;
       await sock.sendMessage(chatID, { text });
     }
   },

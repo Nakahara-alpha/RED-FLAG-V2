@@ -3,12 +3,14 @@
 // through AgentRouter, and remembers context across messages. Owner-only.
 import { askNexus, nexusReady } from '../services/nexus.js';
 import { clearNexusHistory, listNexusMemory, deleteNexusMemory, clearNexusMemory, recentMsgs } from '../db/queries.js';
-import { reply, PREFIX, getText, jidNum, groupMeta, ownerNumbers, senderPhoneJid, isOwnerMsg, unwrapMessage, downloadFromMsg, downloadQuoted } from '../lib/helpers.js';
+import { reply, PREFIX, getText, jidNum, groupMeta, ownerNumbers, senderPhoneJid, isOwnerMsg, resolvePhoneJid, unwrapMessage, downloadFromMsg, downloadQuoted } from '../lib/helpers.js';
 
 // WhatsApp renders "@2348012345678" as a real tag ONLY if the payload also carries
 // that person's jid in `mentions`. NEXUS writes plain @<number> in its text, so map
-// every @number in the reply back to a real jid (mention list first, then the group
-// roster — which covers the @lid vs @s.whatsapp.net split).
+// every @number in the reply back to a real jid. The model is shown RESOLVED phone
+// numbers (see chatContext), while a LID-addressed chat expects mentions as @lid —
+// so each pool jid is indexed under BOTH digit-forms (raw and LID→PN) and the
+// mention goes out in the form the chat already addresses that person by.
 export async function resolveMentions(sock, chatId, text, known = []) {
   const nums = [...new Set((String(text).match(/@(\d{5,})/g) || []).map(s => s.slice(1)))];
   if (!nums.length) return [];
@@ -19,14 +21,22 @@ export async function resolveMentions(sock, chatId, text, known = []) {
       for (const p of meta.participants) for (const j of [p.id, p.jid, p.lid]) if (j) pool.push(j);
     } catch { /* roster unavailable — fall back to what the message gave us */ }
   }
-  return [...new Set(nums.map(n => pool.find(j => jidNum(j) === n) || `${n}@s.whatsapp.net`))];
+  const byDigits = new Map();
+  for (const j of [...new Set(pool)].filter(Boolean)) {
+    const raw = jidNum(j);
+    if (!byDigits.has(raw)) byDigits.set(raw, j);
+    const pn = await resolvePhoneJid(sock, j);
+    if (pn !== j && !byDigits.has(jidNum(pn))) byDigits.set(jidNum(pn), j);
+  }
+  return [...new Set(nums.map(n => byDigits.get(n) || `${n}@s.whatsapp.net`))];
 }
 
 // Last few messages in this chat, so NEXUS knows what's being talked about and can
 // map a display name ("Moyin") to the number it must tag. Every line is marked
 // with its REAL sender — groups have many people and NEXUS must keep them apart.
-// Bounded to stay cheap.
-function chatContext(chatId, limit = 15, charBudget = 1500) {
+// LID senders show their RESOLVED phone number (LID digits are not phone numbers
+// and must never be dressed as one). Bounded to stay cheap.
+async function chatContext(sock, chatId, limit = 15, charBudget = 1500) {
   const rows = recentMsgs(chatId, limit).filter(r => r.content);
   if (!rows.length) return '';
   const ownerNums = new Set(ownerNumbers().map(jidNum));
@@ -34,11 +44,13 @@ function chatContext(chatId, limit = 15, charBudget = 1500) {
   let budget = charBudget;
   for (let i = rows.length - 1; i >= 0; i--) {           // newest-first, keep what fits
     const r = rows[i];
+    const rn = jidNum(r.sender);
+    const upn = jidNum(await resolvePhoneJid(sock, r.sender));
     const who = r.from_me
       ? `Owner${r.push_name ? ` (${r.push_name})` : ''}`
-      : ownerNums.has(jidNum(r.sender))
+      : (ownerNums.has(rn) || ownerNums.has(upn))
         ? `Owner (${r.push_name || 'another device'})`
-        : `${r.push_name || 'Unknown'} (${jidNum(r.sender)})`;
+        : `${r.push_name || 'Unknown'} (${upn})`;
     const line = `${who}: ${String(r.content).slice(0, 200)}`;
     if ((budget -= line.length) < 0) break;
     lines.unshift(line);
@@ -58,12 +70,23 @@ export function imageCandidate(directMessage, quotedMessage) {
 }
 
 // Display name for a jid, from this chat's recent senders (used to label who a
-// quoted message is FROM). Null when unknown.
-function nameForJid(chatId, jid) {
+// quoted message is FROM). Matches across address forms: the chat may store the
+// @lid form while the quoted author is the paired phone number (or vice versa).
+async function nameForJid(sock, chatId, jid) {
   if (!jid) return null;
-  const num = jidNum(jid);
-  const hit = recentMsgs(chatId, 50).find(r => r.push_name && jidNum(r.sender) === num);
-  return hit?.push_name || null;
+  const raw = jidNum(jid);
+  const pn = jidNum(await resolvePhoneJid(sock, jid));
+  const rows = recentMsgs(chatId, 50).filter(r => r.push_name);
+  const direct = rows.find(r => jidNum(r.sender) === raw)
+    || (pn !== raw ? rows.find(r => jidNum(r.sender) === pn) : null);
+  if (direct) return direct.push_name;
+  // Last resort: a row stored under the paired form of a LID jid (cheap after
+  // the first pass — resolvePhoneJid caches successes).
+  for (const r of rows.slice(0, 15)) {
+    const rpn = jidNum(await resolvePhoneJid(sock, r.sender));
+    if (rpn === pn || rpn === raw) return r.push_name;
+  }
+  return null;
 }
 
 // Label for the author of a quoted message — whose words is the model looking at?
@@ -79,6 +102,12 @@ export function quotedAuthorLabel(qAuthor, mineNums, lookupName) {
 
 async function handleNexus(sock, msg, args, mellow) {
   const sub = (args[0] || '').toLowerCase();
+
+  // Memory (viewing/forgetting facts, resetting this chat's context) is the
+  // owner's — sudo'd members get a friendly wall, not his private notes.
+  if ((sub === 'reset' || sub === 'memory' || sub === 'mem' || sub === 'forget') && !isOwnerMsg(msg, sock)) {
+    return reply(sock, msg, "⚡ That one's owner-only — memory is his. I can still help with anything else.");
+  }
 
   if (sub === 'reset') {
     clearNexusHistory(msg.key.remoteJid);
@@ -120,7 +149,7 @@ async function handleNexus(sock, msg, args, mellow) {
     // WHO is talking? Groups can have sudo'd members using NEXUS — never assume
     // the speaker is the owner. isOwnerMsg covers fromMe (the bot runs on the
     // owner's account) + OWNER_NUMBER, LID-safe; everyone else is a member.
-    const speakerJid = senderPhoneJid(msg, sock) || msg.key.remoteJid;
+    const speakerJid = await resolvePhoneJid(sock, senderPhoneJid(msg, sock) || msg.key.remoteJid);
     const isOwner = isOwnerMsg(msg, sock);
     let isSudoMember = false;
     if (!isOwner) {
@@ -147,13 +176,20 @@ async function handleNexus(sock, msg, args, mellow) {
       // WHO wrote the quoted message? Without this the model cannot tell whose
       // argument the quoted text is — misreading that once made it roast the
       // owner believing he was a debate opponent.
-      const qAuthor = ctxInfo?.participantAlt || ctxInfo?.participant || null;
-      const ourNums = [sock?.user?.id, ...ownerNumbers()].filter(Boolean).map(jidNum);
-      const qLabel = quotedAuthorLabel(qAuthor, ourNums, j => nameForJid(chatId, j));
+      const qAuthor = await resolvePhoneJid(sock, ctxInfo?.participantAlt || ctxInfo?.participant || null);
+      const ourNums = [sock?.user?.id, sock?.user?.lid, ...ownerNumbers()].filter(Boolean).map(jidNum);
+      const qName = qAuthor ? await nameForJid(sock, chatId, qAuthor) : null;
+      const qLabel = quotedAuthorLabel(qAuthor, ourNums, () => qName);
       prompt = `[${speaker.name} is replying to ${qLabel}:\n"""\n${quotedText.slice(0, 2000)}\n"""]\n\n${prompt}`;
     }
-    if (mentions.length) prompt = `[Members @mentioned in this message: ${mentions.map(jidNum).join(', ')}]\n${prompt}`;
-    const convo = chatContext(chatId);
+    if (mentions.length) {
+      // Show RESOLVED phone numbers — @lid digits are not phone numbers and the
+      // model tags people by the digits it is shown. resolveMentions maps these
+      // back to the chat's real addressing form on the way out.
+      const mentionNums = (await Promise.all(mentions.map(m => resolvePhoneJid(sock, m)))).map(jidNum);
+      prompt = `[Members @mentioned in this message: ${mentionNums.join(', ')}]\n${prompt}`;
+    }
+    const convo = await chatContext(sock, chatId);
     if (convo) prompt = `${convo}\n\n${prompt}`;
     // VISION: fetch the actual image bytes so NEXUS truly SEES the picture this
     // turn — attached, or the one he's replying to (view-once included). Without

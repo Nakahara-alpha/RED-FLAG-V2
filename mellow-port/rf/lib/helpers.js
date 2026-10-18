@@ -50,13 +50,22 @@ export function senderPhoneJid(msg, sock) {
 }
 
 // Best-effort: turn a possibly-LID jid into a phone-number jid via Baileys'
-// LID↔PN mapping (async, may be unavailable — falls back to the input).
+// LID↔PN mapping (async, may be unavailable — falls back to the input). Results
+// are cached: the mapping is a local store, but NEXUS resolves the same senders
+// every turn (chat context, mention labels, name lookups) and shouldn't re-ask.
+const lidPnCache = new Map(); // lid jid → pn jid (successes only)
 export async function resolvePhoneJid(sock, jid) {
   if (!jid || typeof jid !== 'string' || !jid.endsWith('@lid')) return jid;
+  const hit = lidPnCache.get(jid);
+  if (hit) return hit;
   try {
     const map = sock?.signalRepository?.lidMapping;
     const pn = await map?.getPNForLID?.(jid);
-    if (pn && typeof pn === 'string') return pn;
+    if (pn && typeof pn === 'string') {
+      if (lidPnCache.size > 500) lidPnCache.clear();
+      lidPnCache.set(jid, pn);
+      return pn;
+    }
   } catch { /* mapping unavailable */ }
   return jid;
 }

@@ -1,0 +1,179 @@
+import { commandHandler } from "./command.js";
+import { isSudo } from "../lib/sudo.js";
+import { sudoBlocked } from "../rf/lib/sudo-guard.js";
+import config from "../config.js";
+import { clearReact, reactToMessage } from "./index.js";
+import { isEnabled } from "./perm.js";
+import store from "./store.js";
+import { handleMessageRevocation } from "../plugins/antidelete.js";
+import { handleWelcomeEvent } from "../plugins/welcome.js";
+import { handleGoodbyeEvent } from "../plugins/goodbye.js";
+import { groupCache } from "./index.js";
+import isEmoji from "is-emoji";
+import p from "../package.json" with { type: "json" };
+import { handleLinkDetection } from "../plugins/antilink.js";
+import { handleStatusUpdates } from "../plugins/autostatus.js";
+
+const emojiValue = process.env.REACT_EMOJI || config.reactEmoji || "";
+let reactEmoji = Array.from(emojiValue)[0] || null;
+if (!reactEmoji || !isEmoji(reactEmoji)) {
+  reactEmoji = "✅";
+}
+
+const handleMessage = async (sock, message) => {
+  const { messages, type } = message;
+  const msg = messages[0];
+  if (!msg || !msg.message) return;
+  if (type !== "notify") {
+    await store.saveMessage(msg).catch((err) => {
+      console.log("Error in saving message:", err);
+    });
+    return;
+  }
+  try {
+    await store.saveMessage(msg);
+  } catch (error) {
+    console.error("Error in saving message:", error);
+  }
+
+  const msgID = msg.key.id;
+  const fromMe = msg.key.fromMe;
+  const chatID = msg.key.remoteJid;
+  const senderID = msg.key.participant || msg.key.remoteJid;
+  const botID = sock.user.lid.split(":")[0] + "@lid";
+  const pushname = msg.pushName || "";
+  const ctxInfo = msg.message?.extendedTextMessage?.contextInfo;
+  const quotedMessage = ctxInfo?.quotedMessage;
+  const quotedMessageText =
+    quotedMessage?.conversation ||
+    quotedMessage?.extendedTextMessage?.text ||
+    quotedMessage?.imageMessage?.caption ||
+    quotedMessage?.videoMessage?.caption ||
+    "";
+  const chatIDisGroup = chatID.endsWith("@g.us");
+  const text =
+    msg.message?.conversation ||
+    msg.message?.extendedTextMessage?.text ||
+    msg.message?.imageMessage?.caption ||
+    msg.message?.videoMessage?.caption ||
+    "";
+  const messageText = text.trim();
+
+  if (chatIDisGroup) {
+    await handleLinkDetection(sock, chatID, senderID, messageText, msgID, botID);
+  }
+
+  if (msg.message.protocolMessage?.type === 0) {
+    if (fromMe) return;
+    await handleMessageRevocation(sock, msg, botID);
+    return;
+  }
+  if (chatID === "status@broadcast") {
+    if (fromMe) return;
+    await handleStatusUpdates(sock, msg);
+  }
+  const prefix = process.env.PREFIX ? process.env.PREFIX.split(",") : config.prefix;
+  const usedPrefix = prefix.find((p) => messageText.startsWith(p));
+
+  if (!messageText) {
+    return;
+  }
+
+  const mellow = {
+    fromMe,
+    quotedMessage,
+    quotedMessageText,
+    chatID,
+    senderID,
+    botID,
+    chatIDisGroup,
+    ctxInfo,
+    pushname,
+  };
+
+  if (usedPrefix) {
+    const args = messageText.slice(usedPrefix.length).trim().split(/\s+/);
+    const commandName = args.shift().toLowerCase();
+    const plugin = commandHandler.getCommand(commandName);
+    if (!plugin) return;
+    const { command } = plugin;
+    // RED FLAG: sudo.json may hold one address form while this chat uses the
+    // other (@lid vs @s.whatsapp.net) — match across both so a real sudo is
+    // never silently locked out of their helper powers.
+    let isSudoUser = isSudo(senderID);
+    if (!isSudoUser) {
+      try {
+        const lidMap = sock?.signalRepository?.lidMapping;
+        if (String(senderID).endsWith("@lid") && lidMap?.getPNForLID) {
+          const pn = await lidMap.getPNForLID(senderID);
+          const digits = pn ? String(pn).split(":")[0] : "";
+          const pnDigits = digits.includes("@") ? digits.split("@")[0] : digits;
+          if (pnDigits && (isSudo(pn) || isSudo(digits) || isSudo(pnDigits) || isSudo(pnDigits + "@s.whatsapp.net"))) isSudoUser = true;
+        } else if (!String(senderID).endsWith("@lid") && lidMap?.getLIDForPN) {
+          const lid = await lidMap.getLIDForPN(senderID);
+          const lidDigits = lid ? String(lid).split("@")[0].split(":")[0] : "";
+          if (lidDigits && (isSudo(lid) || isSudo(lidDigits + "@lid"))) isSudoUser = true;
+        }
+      } catch { /* mapping unavailable — exact match only */ }
+    }
+    const isOwner = fromMe || isSudoUser;
+    // RED FLAG: sudo is a helper role, not a co-owner. Group-destructive moves
+    // (kick/promote/mute/rename/…) and bot-security commands (setsudo, vars,
+    // plugins, restart, block/unblock, …) stay with the real owner alone.
+    if (isSudoUser && !fromMe && sudoBlocked(commandName, command.name)) {
+      return sock.sendMessage(chatID, { text: "That one's owner-only." });
+    }
+    const isPublicAndEnabled = chatIDisGroup && isEnabled(chatID, commandName);
+    if (!isPublicAndEnabled && !isOwner) return;
+    await reactToMessage(sock, msg, reactEmoji);
+    try {
+      await command.execute(sock, msg, args, mellow);
+    } catch (error) {
+      console.log("Error handling message:", error);
+      const botVersion = p.version;
+      const errorMsg =
+        `--- ERROR! ---` +
+        `\n*Bot Version:* ${botVersion}` +
+        `\n*Chat ID:* ${chatID}` +
+        `\n*Error:* ${error.message}` +
+        `\n*Report issues to:* https://t.me/mellowmdgc/2`;
+      await sock.sendMessage(
+        botID,
+        {
+          text: errorMsg,
+        },
+        { quoted: msg },
+      );
+      if (chatID !== botID) {
+        await sock.sendMessage(chatID, {
+          text: "An error occurred while processing your command.",
+        });
+      }
+    } finally {
+      await clearReact(sock, msg);
+    }
+  }
+};
+
+const handleGroupUpdate = async (sock, update) => {
+  const { id, action, participants } = update;
+  groupCache.delete(id);
+  switch (action) {
+    case "add":
+      await handleWelcomeEvent(sock, id, participants);
+      break;
+    case "remove":
+      await handleGoodbyeEvent(sock, id, participants);
+      break;
+    case "promote":
+      console.log(`Participants promoted in group ${id}:`, participants);
+      break;
+    case "demote":
+      console.log(`Participants demoted in group ${id}:`, participants);
+      break;
+    default:
+      console.log(`Unhandled group update action: ${action}`);
+  }
+};
+
+export { handleMessage, handleGroupUpdate, handleStatusUpdates };
