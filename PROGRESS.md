@@ -492,3 +492,12 @@ the lyrics command sent TWO messages, antidelete still dead).**
   call needed more than the 30s AI_TIMEOUT_MS on this model under load; NEXUS's
   own turns use NEXUS_TIMEOUT_MS (60s) — keep an eye out for slow-reply reports.
   Zip rebuilt: 79,484 B.
+- Post-Round-7 fixes (Oct 18): (1) antidelete no longer forwards deleted
+  WhatsApp STATUS posts - status@broadcast revocations are skipped on both the
+  revocation key and the stored message's chat (previously they were forwarded
+  as regular deletions, with the place label falling back to "DM"). (2) Sticker
+  name note: STICKER_PACKNAME is "<pack>,<author>" - with no comma the author
+  line falls back to the code default "Mellow" (that stray second line on
+  existing stickers). config.env updated to the stylized "BY RED FLAG, RED FLAG"
+  pair; the OptikLink panel env must be updated too (restart to apply).
+  Zip rebuilt: 79,836 B (15 entries, markers verified).

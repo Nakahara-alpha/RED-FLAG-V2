@@ -201,9 +201,22 @@ export async function forwardRevocation(sock, message) {
     }
     const msgID = message?.message?.protocolMessage?.key?.id;
     if (!msgID) return;
+    // WhatsApp STATUS posts (status@broadcast) are NOT chat messages — the owner
+    // only wants real deletions forwarded, never deleted statuses. Check the
+    // revocation key here…
+    if (String(message?.message?.protocolMessage?.key?.remoteJid || "") === "status@broadcast") {
+      explicitLog(`antidelete: ${msgID} was a status deletion — skipped.`);
+      return;
+    }
     const original = await store.getMessage(msgID);
     if (!original) {
       explicitLog(`antidelete: ${msgID} was deleted but isn't in the message store — nothing to forward.`);
+      return;
+    }
+    // …and again on the stored copy's chat, for relay paths that rebuild the
+    // revocation key (rfhooks sync events).
+    if (String(original?.key?.remoteJid || "") === "status@broadcast") {
+      explicitLog(`antidelete: ${msgID} is a status post — skipped.`);
       return;
     }
     // The owner's OWN deletions go to him alone, never back into the chat they
