@@ -477,3 +477,18 @@ the lyrics command sent TWO messages, antidelete still dead).**
   own-side/named/unnamed/no-author), prompt checks green (vision, attribution,
   side-with-me, no-random-roast), earlier suites still green (sm 11/11, ov 7/7,
   vv 6/6). Zip 13 files, 79,463 B (same file list as round 6 — contents updated).
+- Round 7 HOTFIX (live deploy error: "NEXUS Gemini failed: userText is not
+  defined"): the vision refactor renamed runGeminiAgent's text parameter to
+  userParts, but the lyrics-guard line still referenced the old userText — EVERY
+  NEXUS turn threw a ReferenceError BEFORE contacting Gemini (which is why the
+  console showed it instantly, twice: two asks, nothing ever reached the API).
+  Fixed by deriving the asked-text from userParts (const askedText). Verified:
+  (1) new rig test vis-e2e 11/11 — runs the real askNexus path against a stubbed
+  network and captures the outgoing request: text part + inline_data (EXACT
+  base64 bytes) + systemInstruction present, response parsed back;
+  (2) LIVE with a real key (gemini-3.8-flash): the model read a red-left/blue-
+  right test image through the full NEXUS pipeline — "red | blue" direct, and
+  "Just red on the left and blue on the right." via askNexus. Note: the direct
+  call needed more than the 30s AI_TIMEOUT_MS on this model under load; NEXUS's
+  own turns use NEXUS_TIMEOUT_MS (60s) — keep an eye out for slow-reply reports.
+  Zip rebuilt: 79,484 B.

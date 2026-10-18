@@ -1198,7 +1198,10 @@ async function runGeminiAgent(system, history, userParts, ctx) {
     { role: 'user', parts: Array.isArray(userParts) ? userParts : [{ text: String(userParts || '') }] },
   ];
   const actions = [];
-  const askedLyrics = /\blyrics?\b/i.test(String(userText || ''));
+  const askedText = Array.isArray(userParts)
+    ? userParts.filter(p => p.text).map(p => p.text).join(' ')
+    : String(userParts || '');
+  const askedLyrics = /\blyrics?\b/i.test(askedText);
   let final = '';
   let lastText = '';                        // last text the model wrote in ANY round
   let loopErr = null;
