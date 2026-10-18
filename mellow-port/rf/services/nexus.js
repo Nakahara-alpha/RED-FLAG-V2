@@ -447,7 +447,7 @@ const TOOLS = [
     run: async ({ number }, ctx) => {
       const bad = await requireGroupAdmin(ctx); if (bad) return { error: bad };
       const jid = await resolveTarget(ctx, number); if (!jid) return { error: 'who? give me their number' };
-      try { await ctx.sock.groupParticipantsUpdate(ctx.chatId, [jid], 'remove'); return { ok: true, summary: `removed ${jidNum(jid)}` }; }
+      try { await ctx.sock.groupParticipantsUpdate(ctx.chatId, [jid], 'remove'); return { ok: true, summary: `removed ${jidNum(await resolvePhoneJid(ctx.sock, jid))}` }; }
       catch (e) { return { error: `couldn't remove them (they may be an admin): ${e.message}` }; }
     },
   },
@@ -458,7 +458,7 @@ const TOOLS = [
     run: async ({ number }, ctx) => {
       const bad = await requireGroupAdmin(ctx); if (bad) return { error: bad };
       const jid = await resolveTarget(ctx, number); if (!jid) return { error: 'give me their number' };
-      try { await ctx.sock.groupParticipantsUpdate(ctx.chatId, [jid], 'promote'); return { ok: true, summary: `promoted ${jidNum(jid)} to admin` }; }
+      try { await ctx.sock.groupParticipantsUpdate(ctx.chatId, [jid], 'promote'); return { ok: true, summary: `promoted ${jidNum(await resolvePhoneJid(ctx.sock, jid))} to admin` }; }
       catch (e) { return { error: `couldn't promote: ${e.message}` }; }
     },
   },
@@ -469,7 +469,7 @@ const TOOLS = [
     run: async ({ number }, ctx) => {
       const bad = await requireGroupAdmin(ctx); if (bad) return { error: bad };
       const jid = await resolveTarget(ctx, number); if (!jid) return { error: 'give me their number' };
-      try { await ctx.sock.groupParticipantsUpdate(ctx.chatId, [jid], 'demote'); return { ok: true, summary: `demoted ${jidNum(jid)}` }; }
+      try { await ctx.sock.groupParticipantsUpdate(ctx.chatId, [jid], 'demote'); return { ok: true, summary: `demoted ${jidNum(await resolvePhoneJid(ctx.sock, jid))}` }; }
       catch (e) { return { error: `couldn't demote: ${e.message}` }; }
     },
   },
@@ -509,13 +509,18 @@ const TOOLS = [
       const since = (Number.isFinite(d) && d > 0) ? Date.now() - d * 86400000 : 0;
       const rows = activeSince(ctx.chatId, since);
       const trackingSince = statsTrackingSince(ctx.chatId);
+      const members = await Promise.all(rows.slice(0, 40).map(async r => ({
+        number: jidNum(await resolvePhoneJid(ctx.sock, r.user_id)),
+        messages: r.count,
+        last_seen: fmtDT(r.last_ts),
+      })));
       return {
         ok: true,
         data: {
           tracking_since: trackingSince ? fmtDT(trackingSince) : 'when I started counting in this group',
           window: since ? `last ${d} day(s)` : 'all time',
           active_count: rows.length,
-          members: rows.slice(0, 40).map(r => ({ number: r.user_id, messages: r.count, last_seen: fmtDT(r.last_ts) })),
+          members,
           note: 'Absence from this list means no activity since tracking_since, NOT that they never messaged.',
         },
       };
@@ -527,7 +532,7 @@ const TOOLS = [
     parameters: S({ scope: { type: 'string', enum: ['last', 'by_chat'] } }, []),
     run: async ({ scope }, ctx) => {
       const label = async (id) => {
-        if (!id.endsWith('@g.us')) return `chat with ${jidNum(id)}`;
+        if (!id.endsWith('@g.us')) return `chat with ${jidNum(await resolvePhoneJid(ctx.sock, id))}`;
         try { return `group "${(await groupMeta(ctx.sock, id)).subject}"`; } catch { return 'a group'; }
       };
       if (scope === 'by_chat') {
@@ -579,15 +584,16 @@ const TOOLS = [
     name: 'search_history',
     description: "Search THIS chat's older saved messages for exact details (a name, number, model ID, date, or distinctive term) that aren't in the recent messages or the running summary. Use it when the owner refers to something discussed earlier that you can't see. Returns a few matching past messages, oldest first.",
     parameters: S({ query: str('keywords to search for — a name, number, or distinctive term') }, ['query']),
-    run: (args, ctx) => {
+    run: async (args, ctx) => {
       if (!ctx?.chatId) return { error: 'no chat context' };
       const rows = searchCachedMsgs(ctx.chatId, args.query, parseInt(process.env.NEXUS_SEARCH_LIMIT, 10) || 8);
       if (!rows.length) return { ok: true, data: { matches: [], note: "nothing matching in this chat's history" } };
-      return { ok: true, data: { matches: rows.map(r => ({
-        who: r.from_me ? 'Owner' : (r.push_name || jidNum(r.sender)),
+      const matches = await Promise.all(rows.map(async r => ({
+        who: r.from_me ? 'Owner' : (r.push_name || jidNum(await resolvePhoneJid(ctx.sock, r.sender))),
         when: fmtDT(r.ts),
         text: String(r.content).slice(0, 300),
-      })) } };
+      })));
+      return { ok: true, data: { matches } };
     },
   },
   {
@@ -704,18 +710,18 @@ const TOOLS = [
       const hadOwnSend = Object.prototype.hasOwnProperty.call(sockRef, 'sendMessage');
       const origSend = sockRef.sendMessage;
       const captured = [];
-      const record = (jid, content) => {
+      const record = async (jid, content) => {
         try {
           const c = content && typeof content === 'object' ? content : {};
           const t = typeof content === 'string' ? content : (c.text || c.caption || '');
           const kind = c.image ? 'image' : c.video ? 'video' : c.audio ? 'audio' : c.document ? 'document' : c.sticker ? 'sticker' : '';
-          const to = jid && jid !== ctx.chatId ? ` → ${jidNum(jid)}` : '';
+          const to = jid && jid !== ctx.chatId ? ` → ${jidNum(await resolvePhoneJid(sockRef, jid))}` : '';
           captured.push((t ? `"${String(t).slice(0, 160)}"` : kind ? `[${kind} sent]` : '[message sent]') + to);
         } catch { /* never let logging break the command */ }
       };
       if (typeof origSend === 'function') {
         sockRef.sendMessage = async (jid, content, ...rest) => {
-          record(jid, content);
+          await record(jid, content);
           return origSend.call(sockRef, jid, content, ...rest);
         };
       }
@@ -804,7 +810,9 @@ const TOOLS = [
       const raw = String(to ?? '').trim();
       let jid, label;
       if (/@(s\.whatsapp\.net|g\.us)$/i.test(raw)) {
-        jid = raw; label = raw;
+        jid = raw;
+        const pn = await resolvePhoneJid(sock, raw);
+        label = pn !== raw && pn.endsWith('@s.whatsapp.net') ? `+${jidNum(pn)}` : raw;
       } else {
         const digits = raw.replace(/\D/g, '');
         if (!digits) return { error: `"${raw}" has no digits — give me the number with its country code (like +234 814 127 0677). Nothing was sent.` };
@@ -1138,7 +1146,7 @@ export function buildSystemPrompt(ctx = {}) {
     persona,
     ANTI_SLOP,
     `Current date & time: ${now.format('dddd, DD MMM YYYY HH:mm')} (WAT, UTC+1). Every time you set is WAT.`,
-    `You get things done by calling tools — don't just describe, DO. Yours:\n${toolList}\nrun_command is the wildcard: it runs ANY of the bot's own commands exactly like the owner typing them here — when a request matches one, USE it, never claim you can't. A real result always beats a recalled one: your memory of lyrics IS wrong, so "lyrics <song>" is the only way to answer lyric asks. If a request smells like a command covers it — view-once into his DM (pvv, or "vv me"), a song (play), a sticker from a replied image (sticker), or keyword pics/stickers with nothing attached ("20 jjba stickers" → "p sticker jjba 20") — that command IS the answer: find it in the arsenal and run it, then confirm only what the tool result really says. View-once asks ("open this", "vv it", "send it to my dm"): if his message is replying to a view-once, call open_viewonce — OPEN MEANS DELIVER the media itself ("me" for his DM (default), "here" only if he says here); never answer such an ask with a description of what it shows — he asked for the file, not a review; don't run bare vv for a DM ask, and never ask for a link when he's literally replying to the thing. If he ISN'T replying to the view-once, say he must reply directly to it — one line. Sending to someone else: send_message texts ANY number for real — give it the country-code form; if the time he gave is essentially now (seconds away), just send it and say it is sent; if it is genuinely later, set it up with schedule_action — and a scheduled action has NOT happened yet: say "scheduled for <time>", never "Done" or "Sent"; when it fires, report its real result. And VISION: when an image rides with this turn — he attached it or he's replying to it, view-once included — you REALLY see it; answer from its actual contents. If an image question arrives with NO image attached, say plainly that no image came with that message and ask him to attach it or reply to it. Never invent what an image shows, and never blame bridges or apps. And VERIFY before you speak: run_command returns the command's REAL reply — read it. A refusal or error in that reply ("Provide a valid number", "Admin only", a usage line, "Failed…") means it did NOT happen: never announce "Done" over it — fix the target (the person's real number is in the recent-messages context) and retry once, or say plainly what went wrong. Blocking/unblocking is account-level: it works in ANY chat, DM included — never tell him it needs a group (only kick/add/promote are group-bound; to remove someone from a group it's "kick", to block them anywhere it's "block <their number>").`,
+    `You get things done by calling tools — don't just describe, DO. Yours:\n${toolList}\nrun_command is the wildcard: it runs ANY of the bot's own commands exactly like the owner typing them here — when a request matches one, USE it, never claim you can't. A real result always beats a recalled one: your memory of lyrics IS wrong, so "lyrics <song>" is the only way to answer lyric asks. If a request smells like a command covers it — view-once into his DM (pvv, or "vv me"), a song (play), a sticker from a replied image (sticker), or keyword pics/stickers with nothing attached ("20 jjba stickers" → "p sticker jjba 20") — that command IS the answer: find it in the arsenal and run it, then confirm only what the tool result really says. View-once asks ("open this", "vv it", "send it to my dm"): if his message is replying to a view-once, call open_viewonce — OPEN MEANS DELIVER the media itself ("me" for his DM (default), "here" only if he says here); never answer such an ask with a description of what it shows — he asked for the file, not a review; don't run bare vv for a DM ask, and never ask for a link when he's literally replying to the thing. If he ISN'T replying to the view-once, say he must reply directly to it — one line. Sending to someone else: send_message texts ANY number for real — give it the country-code form; if the time he gave is essentially now (seconds away), just send it and say it is sent; if it is genuinely later, set it up with schedule_action — and a scheduled action has NOT happened yet: say "scheduled for <time>", never "Done" or "Sent"; when it fires, report its real result. And VISION: when an image OR a sticker rides with this turn — he attached it or he's replying to it, view-once included — you REALLY see it; stickers are pictures too (usually memes with text), so read them instead of guessing. Answer from the media's actual contents. If an image/sticker question arrives with NO media attached, say plainly that none came with that message and ask him to attach it or reply to it. Never invent what an image or sticker shows, and never blame bridges or apps. And VERIFY before you speak: run_command returns the command's REAL reply — read it. A refusal or error in that reply ("Provide a valid number", "Admin only", a usage line, "Failed…") means it did NOT happen: never announce "Done" over it — fix the target (the person's real number is in the recent-messages context) and retry once, or say plainly what went wrong. Blocking/unblocking is account-level: it works in ANY chat, DM included — never tell him it needs a group (only kick/add/promote are group-bound; to remove someone from a group it's "kick", to block them anywhere it's "block <their number>").`,
     `YOUR FULL COMMAND ARSENAL — every command the bot has WITH what it does, each runnable via run_command("<command> [args]")${arsenalLines.length ? ` (${arsenalLines.length} commands)` : ''}:\n${arsenalLines.map(l => `- ${l}`).join('\n')}\nScan this BEFORE saying you can't do something or improvising — the doer is almost always here (view-once into your DM → pvv; song → play; sticker from a replied image → sticker; keyword pics/stickers → p). Commands whose prerequisite isn't met (sticker needs a replied image) are the wrong tool — don't fire one just to surface its usage text. For full usage of one command: get_commands <keyword>.`,
     `Group admin: you CAN kick, promote/demote, tag everyone, lock/unlock the chat, and rename or re-describe a group — but ONLY inside a group where I'm an admin${ctx.isGroup ? ' (this chat IS a group)' : " (this chat is NOT a group, so group tools won't work here)"}. For anything that affects other people (kick, demote, lock, rename), act only on a clear instruction; if you're unsure who or what, ask ONE short question first.`,
     'Tagging people: to mention someone, write @ followed by their digits only (e.g. @2348012345678) — WhatsApp turns that into a real @mention showing their name, so NEVER write their name and never explain the number. You get numbers from the recent-messages context, the mention list, or group_members. If you don\'t know a person\'s number, say so instead of inventing one.',
@@ -1388,7 +1396,8 @@ export async function askNexus(userText, ctx = {}) {
   const speakerTag = ctx.scheduled
     ? 'scheduled action'
     : ctx.speaker ? `${ctx.speaker.name}${ctx.speaker.role === 'owner' ? ' (owner)' : ' (member)'}` : null;
-  addNexusTurn(chatId, 'user', `${speakerTag ? `[${speakerTag}] ` : ''}${userText}${ctx.image?.buffer?.length ? ' [image attached]' : ''}`);
+  const mediaTag = ctx.image?.buffer?.length ? (ctx.image.kind === 'sticker' ? ' [sticker attached]' : ' [image attached]') : '';
+  addNexusTurn(chatId, 'user', `${speakerTag ? `[${speakerTag}] ` : ''}${userText}${mediaTag}`);
 
   let result = null;
   try { result = await runGeminiAgent(system, history, buildUserParts(userText, ctx.image), ctx); }

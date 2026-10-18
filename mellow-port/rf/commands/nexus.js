@@ -60,13 +60,32 @@ async function chatContext(sock, chatId, limit = 15, charBudget = 1500) {
 
 // Which image (if any) should ride along with this turn — his own attachment
 // first, then the message he's replying to (view-once wrappers included; the
-// download path unwraps those). Exported for the rig tests.
+// download path unwraps those). Stickers count as images too: WhatsApp stickers
+// are little WebP pictures (usually memes with text), and NEXUS should be able
+// to read one he replies to just like a photo. Exported for the rig tests.
 export function imageCandidate(directMessage, quotedMessage) {
   const direct = unwrapMessage(directMessage) || {};
-  if (direct.imageMessage) return { from: 'direct', media: direct.imageMessage };
+  if (direct.imageMessage) return { from: 'direct', media: direct.imageMessage, kind: 'image' };
+  if (direct.stickerMessage) return { from: 'direct', media: direct.stickerMessage, kind: 'sticker' };
   const quoted = quotedMessage ? (unwrapMessage(quotedMessage) || {}) : {};
-  if (quoted.imageMessage) return { from: 'quoted', media: quoted.imageMessage };
+  if (quoted.imageMessage) return { from: 'quoted', media: quoted.imageMessage, kind: 'image' };
+  if (quoted.stickerMessage) return { from: 'quoted', media: quoted.stickerMessage, kind: 'sticker' };
   return null;
+}
+
+// A sticker is a WebP, often animated. Gemini reads still images, so hand it a
+// PNG of the first frame; if sharp can't decode it, pass the original WebP
+// bytes through (Gemini accepts image/webp). Exported for the rig tests.
+export async function stickerVisionFrame(buffer, mime = 'image/webp') {
+  try {
+    const mod = await import('sharp');
+    const sharp = mod.default || mod;
+    const png = await sharp(buffer).png().toBuffer(); // default = first page/frame
+    if (png?.length) return { buffer: png, mime: 'image/png' };
+  } catch (err) {
+    console.error('[RF] sticker vision frame:', err?.message || err);
+  }
+  return { buffer, mime: mime || 'image/webp' };
 }
 
 // Display name for a jid, from this chat's recent senders (used to label who a
@@ -191,23 +210,32 @@ async function handleNexus(sock, msg, args, mellow) {
     }
     const convo = await chatContext(sock, chatId);
     if (convo) prompt = `${convo}\n\n${prompt}`;
-    // VISION: fetch the actual image bytes so NEXUS truly SEES the picture this
-    // turn — attached, or the one he's replying to (view-once included). Without
-    // this the model can only guess, and guessing about images is a lie in
-    // disguise. Oversized/expired media is flagged to the model HONESTLY.
+    // VISION: fetch the actual image/sticker bytes so NEXUS truly SEES the
+    // picture this turn — attached, or the one he's replying to (view-once
+    // included). Stickers are just small WebP pictures (usually memes with
+    // text), so they ride the same vision path. Without this the model can only
+    // guess, and guessing about media is a lie in disguise. Oversized/expired
+    // media is flagged to the model HONESTLY.
     let image = null;
     const cand = imageCandidate(msg.message, quoted);
     if (cand) {
+      const noun = cand.kind === 'sticker' ? 'sticker' : 'image';
       try {
         const buffer = cand.from === 'direct' ? await downloadFromMsg(msg) : await downloadQuoted(msg);
         if (buffer?.length && buffer.length <= 8 * 1024 * 1024) {
-          image = { buffer, mime: cand.media.mimetype || 'image/jpeg' };
+          if (cand.kind === 'sticker') {
+            const frame = await stickerVisionFrame(buffer, cand.media.mimetype || 'image/webp');
+            image = { buffer: frame.buffer, mime: frame.mime, kind: 'sticker' };
+            prompt = `[Note: the media with this turn is a WhatsApp sticker — a little picture you can see. Treat it like an image: look at it, and read any text on it if that's what he's asking.]\n\n${prompt}`;
+          } else {
+            image = { buffer, mime: cand.media.mimetype || 'image/jpeg', kind: 'image' };
+          }
         } else if (buffer?.length) {
-          prompt = `[Note: ${speaker.name} attached an image but it is too large for me to process (over 8 MB).]\n\n${prompt}`;
+          prompt = `[Note: ${speaker.name} attached ${noun === 'image' ? 'an image' : 'a sticker'} but it is too large for me to process (over 8 MB).]\n\n${prompt}`;
         } else {
-          prompt = `[Note: an image was attached but its bytes could not be fetched — it may have expired.]\n\n${prompt}`;
+          prompt = `[Note: ${noun === 'image' ? 'an image' : 'a sticker'} was attached but its bytes could not be fetched — it may have expired.]\n\n${prompt}`;
         }
-      } catch (e) { console.error('[RF] nexus image fetch failed:', e.message); }
+      } catch (e) { console.error('[RF] nexus media fetch failed:', e.message); }
     }
     const { text: answer } = await askNexus(prompt, { sock, msg, mellow, chatId, isGroup: chatId.endsWith('@g.us'), mentions, speaker, image });
     const out = `⚡ ${answer}`;

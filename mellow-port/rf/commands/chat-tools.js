@@ -8,7 +8,7 @@ import {
 } from '../db/queries.js';
 import {
   reply, PREFIX, parseWhen, parseDuration, fmtDT, fmtDuration,
-  getText, quotedInfo, jidNum,
+  getText, quotedInfo, jidNum, resolvePhoneJid,
 } from '../lib/helpers.js';
 
 // ── busy mode ────────────────────────────────────────────────────────────────
@@ -61,8 +61,11 @@ async function handleSchedule(sock, msg, args) {
 async function handleScheduled(sock, msg) {
   const rows = listScheduled();
   if (!rows.length) return reply(sock, msg, '⏰ Nothing scheduled.');
-  const lines = rows.map(r =>
-    `*#${r.id}* — ${fmtDT(r.run_at)} → ${r.chat_id.endsWith('@g.us') ? 'group' : '+' + jidNum(r.chat_id)}\n   "${r.message.slice(0, 60)}${r.message.length > 60 ? '…' : ''}"`);
+  const lines = await Promise.all(rows.map(async r => {
+    // A LID-addressed DM must still show a phone number, never the LID digits.
+    const where = r.chat_id.endsWith('@g.us') ? 'group' : '+' + jidNum(await resolvePhoneJid(sock, r.chat_id));
+    return `*#${r.id}* — ${fmtDT(r.run_at)} → ${where}\n   "${r.message.slice(0, 60)}${r.message.length > 60 ? '…' : ''}"`;
+  }));
   return reply(sock, msg, `⏰ *Scheduled messages:*\n${lines.join('\n')}\n\nCancel: *${PREFIX()}unschedule <id>*`);
 }
 
@@ -101,16 +104,21 @@ async function handleExport(sock, msg, args) {
   const rows = recentMsgs(msg.key.remoteJid, n);
   if (!rows.length) return reply(sock, msg, '📄 Nothing cached for this chat yet (I keep 7 days of history from when I started running).');
 
+  // Resolve LID→PN while exporting: an export full of LID digits is useless.
+  const resolved = await Promise.all(rows.map(async r => ({
+    ...r,
+    senderNum: jidNum(await resolvePhoneJid(sock, r.sender)),
+  })));
   let buf, fileName, mimetype;
   if (asJson) {
-    buf = Buffer.from(JSON.stringify(rows.map(r => ({
-      ts: new Date(r.ts).toISOString(), sender: '+' + jidNum(r.sender), name: r.push_name, type: r.type, text: r.content,
+    buf = Buffer.from(JSON.stringify(resolved.map(r => ({
+      ts: new Date(r.ts).toISOString(), sender: '+' + r.senderNum, name: r.push_name, type: r.type, text: r.content,
     })), null, 2));
     fileName = `chat-export-${Date.now()}.json`;
     mimetype = 'application/json';
   } else {
-    buf = Buffer.from(rows.map(r =>
-      `[${fmtDT(r.ts)}] ${r.push_name || '+' + jidNum(r.sender)}: ${r.content || `<${r.type}>`}`).join('\n'));
+    buf = Buffer.from(resolved.map(r =>
+      `[${fmtDT(r.ts)}] ${r.push_name || '+' + r.senderNum}: ${r.content || `<${r.type}>`}`).join('\n'));
     fileName = `chat-export-${Date.now()}.txt`;
     mimetype = 'text/plain';
   }

@@ -18,9 +18,9 @@
 // Sticker name/author come from STICKER_PACKNAME exactly like the stock .s
 // command (pack,author — missing author falls back to the stock default), so
 // .p stickers look identical to every other sticker the bot makes. Framing is
-// not stock: wallpaper-shaped images (extreme aspect ratios) are REJECTED
-// outright and backfilled from the pool, and accepted images are pre-squared
-// with sharp's ATTENTION crop (subject in frame, not the dead centre).
+// not stock: wallpaper-shaped images are REJECTED outright and backfilled from
+// the pool, while accepted images are converted with fit: contain (the WHOLE
+// picture, no cropping) so wide memes and tall-ish pictures stay intact.
 import { StickerTypes } from "stickers-formatter";
 
 const UA =
@@ -179,19 +179,19 @@ async function fetchImage(url) {
   return buf;
 }
 
-// Sticker-mode framing. Two rules:
-//   1. Wallpapers don't get accepted at all. Only images whose width:height
-//      ratio sits in the sticker window (0.8–1.6 — 4:5 through 8:5) qualify;
-//      everything else (9:16 phone walls at 0.56, 2:3 posters at 0.67, 16:9
-//      desktops at 1.78, 21:9 ultrawides…) is REJECTED — the caller skips it
-//      and backfills from the overfetched pool.
-//   2. Accepted images are pre-squared with sharp's ATTENTION crop (locks onto
-//      the busiest region — usually the subject/face) so the converter's own
-//      centre cover-crop becomes a no-op.
-// Returns a square JPEG buffer, null for wallpaper-shaped images, or the raw
-// bytes when sharp is unavailable/can't decode (better unframed than skipped).
+// Sticker-mode gate. Two rules:
+//   1. Wallpapers/posters don't get accepted at all. The width:height ratio
+//      must sit in an intentionally ASYMMETRIC window: nothing taller than 4:5
+//      (0.8) because upright posters/walls make bad stickers, but wide memes
+//      get extra room up to 2:1 — wider is more acceptable than taller here.
+//      Outside that window (9:16 phone walls, 2:3 posters, 21:9 ultrawides…)
+//      the image is REJECTED and the caller backfills from the overfetched pool.
+//   2. NO cropping. Accepted images are passed through untouched; sticker mode
+//      converts them with fit: contain, so the full picture survives.
+// Returns the raw bytes for accepted images, null for wallpaper-shaped ones, or
+// the raw bytes when sharp is unavailable/can't decode (better unframed than skipped).
 export const STICKER_MIN_RATIO = 0.8; // 4:5 — anything taller = wallpaper/poster
-export const STICKER_MAX_RATIO = 1.6; // 8:5 — anything wider = wallpaper
+export const STICKER_MAX_RATIO = 2.0; // 2:1 — wide memes allowed; anything wider = banner
 let _sharp = null;
 async function getSharp() {
   if (_sharp !== null) return _sharp || null;
@@ -213,15 +213,12 @@ export async function squareForSticker(raw) {
     if (w && h) {
       const ratio = w / h;
       if (ratio < STICKER_MIN_RATIO || ratio > STICKER_MAX_RATIO) {
-        return null; // wallpaper-shaped — not sticker material
+        return null; // wallpaper/poster-shaped — not sticker material
       }
     }
-    return await sharp(raw)
-      .resize(512, 512, { fit: "cover", position: sharp.strategy.attention })
-      .jpeg({ quality: 85 })
-      .toBuffer();
+    return raw; // accepted: no crop, no resize — the converter fits it in whole
   } catch (err) {
-    console.error("pinterest smart-crop:", err?.message || err);
+    console.error("pinterest ratio check:", err?.message || err);
     return raw;
   }
 }
@@ -245,7 +242,7 @@ export default {
   aliases: ["pinterest", "pint"],
   description: "Pinterest images & stickers by keyword (.p jjba / .p sticker jjba 50)",
   category: "Media",
-  usage: ".p <query> [count]  |  .p sticker <query> [count]  (max 30 images / 50 stickers; wallpapers skipped)",
+  usage: ".p <query> [count]  |  .p sticker <query> [count]  (max 30 images / 50 stickers; wallpapers skipped, no cropping)",
   // Owner/sudo only for now: a 50-sticker flood open to a whole group is a
   // fast way to get the number rate-limited. Flip this one line to open it.
   ownerOnly: true,
@@ -358,7 +355,9 @@ export default {
             sticker = await createSticker(squared, {
               pack,
               author,
-              type: StickerTypes.CROPPED,
+              // FULL = fit: contain. The whole image is kept (transparent
+              // padding if needed) — never the converter's cover-crop.
+              type: StickerTypes.FULL,
               id: stickerId,
               quality: 50,
             });

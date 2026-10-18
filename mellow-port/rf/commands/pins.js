@@ -6,7 +6,7 @@ import { randomUUID } from 'crypto';
 import { addPin, listPins, getPin, deletePin, searchPins, getCachedMsg, PIN_DIR } from '../db/queries.js';
 import {
   reply, PREFIX, quotedInfo, contentTypeOf, getText, downloadQuoted,
-  jidNum, fmtDT, paginate,
+  jidNum, fmtDT, paginate, resolvePhoneJid,
 } from '../lib/helpers.js';
 
 const EXT = { image: 'jpg', video: 'mp4', audio: 'ogg', sticker: 'webp', document: 'bin' };
@@ -36,9 +36,12 @@ async function handlePin(sock, msg, args) {
   }
   if (!content && !mediaPath) return reply(sock, msg, '📌 Nothing pinnable in that message.');
 
+  // Store the phone-number form when WhatsApp addressed this chat by LID, so
+  // every place that reads the pin (list, get) shows a real number.
+  const sender = await resolvePhoneJid(sock, q.participant || msg.key.remoteJid);
   const id = addPin({
     tag,
-    sender: q.participant || msg.key.remoteJid,
+    sender,
     push_name: cached?.push_name || null,
     chat_id: msg.key.remoteJid,
     type,
@@ -49,11 +52,11 @@ async function handlePin(sock, msg, args) {
   return reply(sock, msg, `📌 Pinned *#${id}*${tag ? ` under *${tag}*` : ''}. View: *${PREFIX()}pins*`);
 }
 
-function pinLine(p) {
+async function pinLine(sock, p) {
   const label = p.content
     ? `"${p.content.slice(0, 50)}${p.content.length > 50 ? '…' : ''}"`
     : `<${p.type}>`;
-  const from = p.push_name || '+' + jidNum(p.sender);
+  const from = p.push_name || '+' + jidNum(await resolvePhoneJid(sock, p.sender));
   return `*#${p.id}*${p.tag ? ` [${p.tag}]` : ''} ${label}\n   from ${from}, ${fmtDT(p.ts)}`;
 }
 
@@ -66,8 +69,9 @@ async function handlePins(sock, msg, args) {
   const rows = listPins(tag);
   if (!rows.length) return reply(sock, msg, tag ? `📌 No pins tagged *${tag}*.` : `📌 No pins yet. Reply to a message with *${PREFIX()}pin*.`);
   const { slice, page: p, pages, total } = paginate(rows, page, 8);
+  const lines = await Promise.all(slice.map(pin => pinLine(sock, pin)));
   return reply(sock, msg,
-    `📌 *Pins${tag ? ` [${tag}]` : ''}* (${total}) — page ${p}/${pages}\n\n${slice.map(pinLine).join('\n')}\n\n` +
+    `📌 *Pins${tag ? ` [${tag}]` : ''}* (${total}) — page ${p}/${pages}\n\n${lines.join('\n')}\n\n` +
     `Open: *${PREFIX()}pin get <id>* · Remove: *${PREFIX()}unpin <id>*${pages > 1 ? ` · Next: *${PREFIX()}pins ${tag ? tag + ' ' : ''}${p + 1}*` : ''}`);
 }
 
@@ -76,7 +80,7 @@ async function handlePinGet(sock, msg, args) {
   const p = id ? getPin(id) : null;
   if (!p) return reply(sock, msg, `Usage: *${PREFIX()}pin get <id>* (see *${PREFIX()}pins*)`);
 
-  const header = `📌 *Pin #${p.id}*${p.tag ? ` [${p.tag}]` : ''} — from ${p.push_name || '+' + jidNum(p.sender)}, ${fmtDT(p.ts)}`;
+  const header = `📌 *Pin #${p.id}*${p.tag ? ` [${p.tag}]` : ''} — from ${p.push_name || '+' + jidNum(await resolvePhoneJid(sock, p.sender))}, ${fmtDT(p.ts)}`;
   if (p.media_path && fs.existsSync(p.media_path)) {
     const buf = fs.readFileSync(p.media_path);
     const caption = `${header}${p.content ? `\n\n${p.content}` : ''}`;
@@ -109,7 +113,8 @@ async function handleFindPin(sock, msg, args) {
   if (!keyword) return reply(sock, msg, `Usage: *${PREFIX()}findpin <keyword>*`);
   const rows = searchPins(keyword);
   if (!rows.length) return reply(sock, msg, `🔍 No pins matching "*${keyword}*".`);
-  return reply(sock, msg, `🔍 *Pins matching "${keyword}":*\n\n${rows.map(pinLine).join('\n')}`);
+  const lines = await Promise.all(rows.map(p => pinLine(sock, p)));
+  return reply(sock, msg, `🔍 *Pins matching "${keyword}":*\n\n${lines.join('\n')}`);
 }
 
 export const commands = [

@@ -597,3 +597,30 @@ the lyrics command sent TWO messages, antidelete still dead).**
   scenarios (rig lib stubs recreated). Zip rebuilt: 100,445 B (33 entries, 21
   product files incl. lib/handlers.js + rf/lib/sudo-guard.js + 4 patched plugins;
   markers verified).
+- Round 10 (Oct 18, owner: "normalize everywhere", Pinterest "remove the cropping
+  ... allow a bit more breadth higher than length ... some memes have wider
+  breadth", and "let nexus see stickers like it sees images"):
+  (1) STICKERS ARE VISION: imageCandidate now accepts stickerMessage (direct or
+  quoted) as kind='sticker'; handleNexus downloads it, converts the first WebP
+  frame to PNG via sharp (fallback: raw WebP — never dropped), attaches it as
+  inline_data and tells the model the media is a sticker. History tag is
+  "[sticker attached]"; prompt VISION law now says image OR sticker, stickers
+  are pictures too — read the meme/text, never guess. vis-test grew to 19/19
+  (direct + quoted sticker, webp inline data, webp→PNG frame, failure fallback).
+  (2) PINTEREST CROP REMOVED: squareForSticker only gates shape now — accepted
+  images pass through untouched, and stickers-formatter uses StickerTypes.FULL
+  (fit: contain) so the WHOLE picture survives (transparent padding if needed).
+  Ratio window is now asymmetric [0.8, 2.0]: nothing taller than 4:5 (walls/
+  posters rejected as before), but wide memes get room up to 2:1 (16:9 now
+  accepted). Extreme shapes still rejected/backfilled. pinterest-test 36/36
+  (16:9 + 2:1 accepted unchanged; 9:16, 2:3, 3:4, 21:9 rejected).
+  (3) LID NORMALIZED EVERYWHERE A NUMBER APPEARS, not just the prompt: pins
+  store/list/get now resolve sender LIDs; scheduled-message list, chat exports,
+  search-history labels, get_my_activity labels, get_group_activity numbers,
+  group kick/promote/demote result summaries, run_command captured-send targets
+  and send_message labels all resolve LID→PN. (Mentions still go out in the
+  chat's addressing form by design.)
+  Rig: vis 19/19, pinterest 36/36, nx-prompt all green (new sticker-vision rule),
+  sm 11/11, ov 7/7, vv 6/6, ad-test all scenarios; syntax checks pass. Zip
+  rebuilt: 107,192 B (32 entries, 23 product files — adds rf/commands/pins.js +
+  rf/commands/chat-tools.js; markers verified).
