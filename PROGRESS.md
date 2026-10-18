@@ -607,20 +607,27 @@ the lyrics command sent TWO messages, antidelete still dead).**
   "[sticker attached]"; prompt VISION law now says image OR sticker, stickers
   are pictures too — read the meme/text, never guess. vis-test grew to 19/19
   (direct + quoted sticker, webp inline data, webp→PNG frame, failure fallback).
-  (2) PINTEREST CROP REMOVED: squareForSticker only gates shape now — accepted
-  images pass through untouched, and stickers-formatter uses StickerTypes.FULL
-  (fit: contain) so the WHOLE picture survives (transparent padding if needed).
-  Ratio window is now asymmetric [0.8, 2.0]: nothing taller than 4:5 (walls/
-  posters rejected as before), but wide memes get room up to 2:1 (16:9 now
-  accepted). Extreme shapes still rejected/backfilled. pinterest-test 36/36
-  (16:9 + 2:1 accepted unchanged; 9:16, 2:3, 3:4, 21:9 rejected).
+  (2) PINTEREST CROP REMOVED + WALLPAPER GATE TIGHTENED + DEEP BACKFILL: owner
+  follow-up - "when I say 10 ... it gives 6", "width length is too forgiving,
+  I'm getting whole PC wallpaper". squareForSticker only gates shape now -
+  accepted images pass through untouched, and stickers-formatter uses
+  StickerTypes.FULL (fit: contain) so the WHOLE picture survives (transparent
+  padding if needed). Window is asymmetric [0.8, 1.55]: nothing taller than 4:5
+  (walls/posters rejected), nothing wider than ~3:2 (16:10 / 16:9 PC wallpapers
+  now rejected too, while normal wide memes still pass). Sticker mode now
+  overfetches ~6x the ask + 20 (cap 240, Bing paging deepened to first=350) so
+  ratio-rejected pins are backfilled from a deep pool instead of shrinking the
+  result. Live re-test: "naruto" 10 -> 10, 20 -> 20 (previously 6/10 with 11
+  skipped). pinterest-test 37/37 (16:10 + 16:9 + 21:9 rejected; 4:5, 5:4, 3:2,
+  1.55 accepted unchanged; EXACTLY 4 dry-run).
   (3) LID NORMALIZED EVERYWHERE A NUMBER APPEARS, not just the prompt: pins
   store/list/get now resolve sender LIDs; scheduled-message list, chat exports,
   search-history labels, get_my_activity labels, get_group_activity numbers,
   group kick/promote/demote result summaries, run_command captured-send targets
   and send_message labels all resolve LID→PN. (Mentions still go out in the
   chat's addressing form by design.)
-  Rig: vis 19/19, pinterest 36/36, nx-prompt all green (new sticker-vision rule),
-  sm 11/11, ov 7/7, vv 6/6, ad-test all scenarios; syntax checks pass. Zip
-  rebuilt: 107,192 B (32 entries, 23 product files — adds rf/commands/pins.js +
-  rf/commands/chat-tools.js; markers verified).
+  Rig: vis 19/19, pinterest 37/37, nx-prompt all green (new sticker-vision rule),
+  sm 11/11, ov 7/7, vv 6/6, ad-test all scenarios; syntax checks pass. Live .p
+  re-test: "naruto" 10 -> 10 stickers and 20 -> 20 (deep-pool backfill + tighter
+  wallpaper gate). Zip rebuilt: 107,426 B (32 entries, 23 product files — adds
+  rf/commands/pins.js + rf/commands/chat-tools.js; markers verified).

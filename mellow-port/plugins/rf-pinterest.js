@@ -141,7 +141,10 @@ export async function bingUrls(query, want) {
   const urls = [];
   const seen = new Set();
   const pages = [`https://www.bing.com/images/search?q=${q}&form=HDRSC2&first=1`];
-  for (let first = 36; first <= 176; first += 35) {
+  // Keep paging deeper when a big pool is requested (sticker mode overfetches
+  // aggressively because ratio-rejected candidates don't consume a slot). The
+  // loop stops as soon as `want` unique URLs exist, so small asks stay cheap.
+  for (let first = 36; first <= 350; first += 35) {
     pages.push(`https://www.bing.com/images/async?q=${q}&first=${first}&count=35&mmasync=1`);
   }
   for (const url of pages) {
@@ -182,16 +185,16 @@ async function fetchImage(url) {
 // Sticker-mode gate. Two rules:
 //   1. Wallpapers/posters don't get accepted at all. The width:height ratio
 //      must sit in an intentionally ASYMMETRIC window: nothing taller than 4:5
-//      (0.8) because upright posters/walls make bad stickers, but wide memes
-//      get extra room up to 2:1 — wider is more acceptable than taller here.
-//      Outside that window (9:16 phone walls, 2:3 posters, 21:9 ultrawides…)
-//      the image is REJECTED and the caller backfills from the overfetched pool.
+//      (0.8), and nothing wider than ~3:2 (1.55) — that rejects 16:10 and 16:9
+//      desktop wallpapers while still letting normal wide memes through, because
+//      wider is a little more acceptable than taller here. Outside the window
+//      the image is REJECTED and the caller backfills from a deep pool.
 //   2. NO cropping. Accepted images are passed through untouched; sticker mode
 //      converts them with fit: contain, so the full picture survives.
 // Returns the raw bytes for accepted images, null for wallpaper-shaped ones, or
 // the raw bytes when sharp is unavailable/can't decode (better unframed than skipped).
 export const STICKER_MIN_RATIO = 0.8; // 4:5 — anything taller = wallpaper/poster
-export const STICKER_MAX_RATIO = 2.0; // 2:1 — wide memes allowed; anything wider = banner
+export const STICKER_MAX_RATIO = 1.55; // ~3:2 — rejects 16:10/16:9 PC wallpapers
 let _sharp = null;
 async function getSharp() {
   if (_sharp !== null) return _sharp || null;
@@ -285,7 +288,11 @@ export default {
     // 1) official API when configured, 2) Bing index of Pinterest, else say so.
     // Overfetch candidates: some pinimg URLs are dead or fail conversion, and the
     // command must still deliver the asked-for count instead of coming up short.
-    const sourceWanted = Math.min(want + Math.ceil(want / 4) + 4, 80);
+    // Sticker mode is far hungrier: ratio-rejected posters/wallpapers consume a
+    // candidate without producing a sticker, so ask for ~6x the count + slack.
+    const sourceWanted = stickerMode
+      ? Math.min(want * 6 + 20, 240)
+      : Math.min(want + Math.ceil(want / 4) + 4, 80);
     let urls = [];
     try {
       const api = await pinterestApiUrls(query, sourceWanted);
