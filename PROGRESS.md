@@ -447,3 +447,33 @@ the lyrics command sent TWO messages, antidelete still dead).**
   wording passes), all earlier suites still green (ov 7/7, vv 6/6, prompt checks
   incl. send_message listed + send-to-number + scheduled≠sent rules). Zip 13
   files, 77,185 B.
+- Round 7 (real vision + speaker attribution; owner: "nexus i need you to look at
+  images" — and after the 12:00 pm "Nexus reply" fiasco where NEXUS roasted HIM as
+  if he were Demmy, "d issue was it thinking i was demmy". Also a correction to the
+  record: "no the formal reply was alright" — so NO length/essay rules were added;
+  the essay-style rebuttal stays allowed):
+  (1) NEXUS SEES IMAGES FOR REAL: handleNexus now downloads the actual image bytes
+  — the message's own attachment first, else the quoted message (view-once wrappers
+  included), capped at 8 MB — and buildUserParts attaches them to the SAME turn as
+  a Gemini inline_data part (the same REST shape aiVision already proved out on
+  this setup). Oversized or unfetchable images are surfaced to the model as an
+  honest note, never silently dropped. Prompt: with an image you REALLY see it
+  (answer from its actual contents); with no image attached say plainly that none
+  came and ask for it — never invent contents, never blame "bridges" or apps;
+  (2) WHO SAID WHAT CAN'T BE MIXED UP: the quoted author of a reply is now
+  identified in the prompt — exported `quotedAuthorLabel` + `nameForJid` (display
+  name resolved from the chat's recent senders) produce "is replying to Demmy Jay's
+  message", "a message from his own side (him or one of my earlier replies)" or
+  "another member (not the owner)". chatContext tags the owner's lines with his
+  display name ("Owner (عبد الغفار)") so a bare "Owner" never dangles in a heated
+  thread. Prompt rules: trust the sender tags; never attribute words to someone who
+  didn't say them; NEVER mistake the owner for a member or vice versa; don't roast
+  what you can't attribute; "reply"/"side with me" answers THAT person — takes his
+  side, never aims the roast at him ("he asked for backup, not to be clowned"); no
+  unprovoked roasts (plain message → plain reply; never dig old history up on
+  someone who just said "Yo").
+  Rig-verified: new vis-test 14/14 (inline_data parts + default mime + text-only;
+  imageCandidate direct/quoted/view-once-wrapper/none; quotedAuthorLabel
+  own-side/named/unnamed/no-author), prompt checks green (vision, attribution,
+  side-with-me, no-random-roast), earlier suites still green (sm 11/11, ov 7/7,
+  vv 6/6). Zip 13 files, 79,463 B (same file list as round 6 — contents updated).

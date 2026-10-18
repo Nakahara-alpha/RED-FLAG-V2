@@ -3,7 +3,7 @@
 // through AgentRouter, and remembers context across messages. Owner-only.
 import { askNexus, nexusReady } from '../services/nexus.js';
 import { clearNexusHistory, listNexusMemory, deleteNexusMemory, clearNexusMemory, recentMsgs } from '../db/queries.js';
-import { reply, PREFIX, getText, jidNum, groupMeta, ownerNumbers, senderPhoneJid, isOwnerMsg } from '../lib/helpers.js';
+import { reply, PREFIX, getText, jidNum, groupMeta, ownerNumbers, senderPhoneJid, isOwnerMsg, unwrapMessage, downloadFromMsg, downloadQuoted } from '../lib/helpers.js';
 
 // WhatsApp renders "@2348012345678" as a real tag ONLY if the payload also carries
 // that person's jid in `mentions`. NEXUS writes plain @<number> in its text, so map
@@ -35,7 +35,7 @@ function chatContext(chatId, limit = 15, charBudget = 1500) {
   for (let i = rows.length - 1; i >= 0; i--) {           // newest-first, keep what fits
     const r = rows[i];
     const who = r.from_me
-      ? 'Owner'
+      ? `Owner${r.push_name ? ` (${r.push_name})` : ''}`
       : ownerNums.has(jidNum(r.sender))
         ? `Owner (${r.push_name || 'another device'})`
         : `${r.push_name || 'Unknown'} (${jidNum(r.sender)})`;
@@ -44,6 +44,37 @@ function chatContext(chatId, limit = 15, charBudget = 1500) {
     lines.unshift(line);
   }
   return lines.length ? `[Recent messages in this chat, oldest first — each line names its sender; different lines can be DIFFERENT people:\n${lines.join('\n')}\n]` : '';
+}
+
+// Which image (if any) should ride along with this turn — his own attachment
+// first, then the message he's replying to (view-once wrappers included; the
+// download path unwraps those). Exported for the rig tests.
+export function imageCandidate(directMessage, quotedMessage) {
+  const direct = unwrapMessage(directMessage) || {};
+  if (direct.imageMessage) return { from: 'direct', media: direct.imageMessage };
+  const quoted = quotedMessage ? (unwrapMessage(quotedMessage) || {}) : {};
+  if (quoted.imageMessage) return { from: 'quoted', media: quoted.imageMessage };
+  return null;
+}
+
+// Display name for a jid, from this chat's recent senders (used to label who a
+// quoted message is FROM). Null when unknown.
+function nameForJid(chatId, jid) {
+  if (!jid) return null;
+  const num = jidNum(jid);
+  const hit = recentMsgs(chatId, 50).find(r => r.push_name && jidNum(r.sender) === num);
+  return hit?.push_name || null;
+}
+
+// Label for the author of a quoted message — whose words is the model looking at?
+// "his own side" = the owner/bot account; otherwise the member's name when the
+// chat history can resolve it. Exported for tests: misreading this once made
+// NEXUS roast the owner believing he was a debate opponent.
+export function quotedAuthorLabel(qAuthor, mineNums, lookupName) {
+  const qNum = qAuthor ? jidNum(qAuthor) : '';
+  if (qNum && mineNums.includes(qNum)) return 'a message from his own side (him or one of my earlier replies)';
+  const qName = qAuthor ? lookupName(qAuthor) : null;
+  return qName ? `${qName}'s message` : 'a message from another member (not the owner)';
 }
 
 async function handleNexus(sock, msg, args, mellow) {
@@ -112,11 +143,37 @@ async function handleNexus(sock, msg, args, mellow) {
     const quotedText = quoted ? (getText(quoted) || '').trim() : '';
     const mentions = [...new Set([...(ctxInfo?.mentionedJid || []), ...(ctxInfo?.participant ? [ctxInfo.participant] : [])])];
     let prompt = text;
-    if (quotedText) prompt = `[${speaker.name} is replying to this message:\n"""\n${quotedText.slice(0, 2000)}\n"""]\n\n${prompt}`;
+    if (quotedText) {
+      // WHO wrote the quoted message? Without this the model cannot tell whose
+      // argument the quoted text is — misreading that once made it roast the
+      // owner believing he was a debate opponent.
+      const qAuthor = ctxInfo?.participantAlt || ctxInfo?.participant || null;
+      const ourNums = [sock?.user?.id, ...ownerNumbers()].filter(Boolean).map(jidNum);
+      const qLabel = quotedAuthorLabel(qAuthor, ourNums, j => nameForJid(chatId, j));
+      prompt = `[${speaker.name} is replying to ${qLabel}:\n"""\n${quotedText.slice(0, 2000)}\n"""]\n\n${prompt}`;
+    }
     if (mentions.length) prompt = `[Members @mentioned in this message: ${mentions.map(jidNum).join(', ')}]\n${prompt}`;
     const convo = chatContext(chatId);
     if (convo) prompt = `${convo}\n\n${prompt}`;
-    const { text: answer } = await askNexus(prompt, { sock, msg, mellow, chatId, isGroup: chatId.endsWith('@g.us'), mentions, speaker });
+    // VISION: fetch the actual image bytes so NEXUS truly SEES the picture this
+    // turn — attached, or the one he's replying to (view-once included). Without
+    // this the model can only guess, and guessing about images is a lie in
+    // disguise. Oversized/expired media is flagged to the model HONESTLY.
+    let image = null;
+    const cand = imageCandidate(msg.message, quoted);
+    if (cand) {
+      try {
+        const buffer = cand.from === 'direct' ? await downloadFromMsg(msg) : await downloadQuoted(msg);
+        if (buffer?.length && buffer.length <= 8 * 1024 * 1024) {
+          image = { buffer, mime: cand.media.mimetype || 'image/jpeg' };
+        } else if (buffer?.length) {
+          prompt = `[Note: ${speaker.name} attached an image but it is too large for me to process (over 8 MB).]\n\n${prompt}`;
+        } else {
+          prompt = `[Note: an image was attached but its bytes could not be fetched — it may have expired.]\n\n${prompt}`;
+        }
+      } catch (e) { console.error('[RF] nexus image fetch failed:', e.message); }
+    }
+    const { text: answer } = await askNexus(prompt, { sock, msg, mellow, chatId, isGroup: chatId.endsWith('@g.us'), mentions, speaker, image });
     const out = `⚡ ${answer}`;
     return reply(sock, msg, { text: out, mentions: await resolveMentions(sock, chatId, out, mentions) });
   } catch (err) {

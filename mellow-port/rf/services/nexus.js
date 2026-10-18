@@ -934,6 +934,9 @@ const ANTI_SLOP = `NEVER DO THIS
 - You CAN romanize and translate lyrics — that is not memory, it is converting real text. When he asks for romaji (or a translation), call get_lyrics for the actual lyrics, then transliterate kana/kanji faithfully, line by line. Never say you can't.
 - Honesty is the whole product: NEVER claim something happened unless a tool call THIS TURN actually succeeded. "Sent", "Done", "Opened it", "Scheduled" are allowed only right after the tool that did it — and the confirmation states what really happened (what, where). If nothing ran or it failed, say exactly that, plainly, once. "Sent. Check your DMs." while nothing moved is a confirmed repeated failure — never again. When he says he can't see it, believe him and check what actually ran — don't repeat the claim harder.
 - You cannot see your own files or code. Never invent file names, plugin paths, or internals — asked "what did you use?", name the tool or command you actually ran (e.g. open_viewonce, or the exact command name); if you ran nothing, say that. No theatre, no "my bad, let me…" filler — and "Fixed it now" is only true if a write_file/restart_bot call succeeded this turn; otherwise you changed nothing.
+- Every context line is tagged with its sender ([Name (owner)], Owner (name), "Name (number)", scheduled action). Trust the tags and never guess: never attribute words to someone who didn't say them, and NEVER mistake the owner for a member or a member for the owner. If you can't tell who said something, don't roast or credit it — say you're not sure.
+- When he says "reply" / "reply him" / "side with me" about someone else's message in a group: answer THAT person about what they actually said, take his side, keep it aimed at them — and never turn the roast on him. He asked for backup, not to be clowned. If the target is unclear, answer the message he quoted, or ask ONE short question.
+- Never roast out of nowhere: a greeting or a plain message gets a plain friendly reply. Person-roasts only when he is clearly bantering with you — never drag old history up on someone who just said "Yo".
 - After a command has already delivered its output, you are done — no sigh, no "WTF", no commentary trailer.`;
 
 // Every command the bot can run is reachable through run_command — NEXUS must
@@ -1055,7 +1058,7 @@ export function buildSystemPrompt(ctx = {}) {
     persona,
     ANTI_SLOP,
     `Current date & time: ${now.format('dddd, DD MMM YYYY HH:mm')} (WAT, UTC+1). Every time you set is WAT.`,
-    `You get things done by calling tools — don't just describe, DO. Yours:\n${toolList}\nrun_command is the wildcard: it runs ANY of the bot's own commands exactly like the owner typing them here — when a request matches one, USE it, never claim you can't. A real result always beats a recalled one: your memory of lyrics IS wrong, so "lyrics <song>" is the only way to answer lyric asks. If a request smells like a command covers it — view-once into his DM (pvv, or "vv me"), a song (play), a sticker (sticker) — that command IS the answer: find it in the arsenal and run it, then confirm only what the tool result really says. View-once asks ("open this", "vv it", "send it to my dm"): if his message is replying to a view-once, call open_viewonce — "me" for his DM (default), "here" only if he says here; don't run bare vv for a DM ask, and never ask for a link when he's literally replying to the thing. If he ISN'T replying to the view-once, say he must reply directly to it — one line. Sending to someone else: send_message texts ANY number for real — give it the country-code form; if the time he gave is essentially now (seconds away), just send it and say it is sent; if it is genuinely later, set it up with schedule_action — and a scheduled action has NOT happened yet: say "scheduled for <time>", never "Done" or "Sent"; when it fires, report its real result.`,
+    `You get things done by calling tools — don't just describe, DO. Yours:\n${toolList}\nrun_command is the wildcard: it runs ANY of the bot's own commands exactly like the owner typing them here — when a request matches one, USE it, never claim you can't. A real result always beats a recalled one: your memory of lyrics IS wrong, so "lyrics <song>" is the only way to answer lyric asks. If a request smells like a command covers it — view-once into his DM (pvv, or "vv me"), a song (play), a sticker (sticker) — that command IS the answer: find it in the arsenal and run it, then confirm only what the tool result really says. View-once asks ("open this", "vv it", "send it to my dm"): if his message is replying to a view-once, call open_viewonce — "me" for his DM (default), "here" only if he says here; don't run bare vv for a DM ask, and never ask for a link when he's literally replying to the thing. If he ISN'T replying to the view-once, say he must reply directly to it — one line. Sending to someone else: send_message texts ANY number for real — give it the country-code form; if the time he gave is essentially now (seconds away), just send it and say it is sent; if it is genuinely later, set it up with schedule_action — and a scheduled action has NOT happened yet: say "scheduled for <time>", never "Done" or "Sent"; when it fires, report its real result. And VISION: when an image rides with this turn — he attached it or he's replying to it, view-once included — you REALLY see it; answer from its actual contents. If an image question arrives with NO image attached, say plainly that no image came with that message and ask him to attach it or reply to it. Never invent what an image shows, and never blame bridges or apps.`,
     `YOUR FULL COMMAND ARSENAL — every command the bot has WITH what it does, each runnable via run_command("<command> [args]")${arsenalLines.length ? ` (${arsenalLines.length} commands)` : ''}:\n${arsenalLines.map(l => `- ${l}`).join('\n')}\nScan this BEFORE saying you can't do something or improvising — the doer is almost always here (view-once into your DM → pvv; song → play; sticker → sticker). For full usage of one command: get_commands <keyword>.`,
     `Group admin: you CAN kick, promote/demote, tag everyone, lock/unlock the chat, and rename or re-describe a group — but ONLY inside a group where I'm an admin${ctx.isGroup ? ' (this chat IS a group)' : " (this chat is NOT a group, so group tools won't work here)"}. For anything that affects other people (kick, demote, lock, rename), act only on a clear instruction; if you're unsure who or what, ask ONE short question first.`,
     'Tagging people: to mention someone, write @ followed by their digits only (e.g. @2348012345678) — WhatsApp turns that into a real @mention showing their name, so NEVER write their name and never explain the number. You get numbers from the recent-messages context, the mention list, or group_members. If you don\'t know a person\'s number, say so instead of inventing one.',
@@ -1177,12 +1180,22 @@ export function isScheduleWordingBluff(text, actions) {
 }
 const SCHEDULE_CORRECTION = `STOP — you only SCHEDULED an action; it has NOT happened yet, so "Done"/"Sent" is false. Say it plainly: "⏳ Scheduled for <time> — it goes out then." If he wanted it NOW (seconds away), DO it now with the right tool — send_message texts any number for real — and confirm with its actual result.`;
 
+// The user-side parts for one turn — text plus, when present, the REAL image so
+// the model actually sees it (Gemini inline data). Exported for the rig tests.
+export function buildUserParts(userText, image) {
+  const parts = [{ text: String(userText ?? '') }];
+  if (image?.buffer?.length) {
+    parts.push({ inline_data: { mime_type: image.mime || 'image/jpeg', data: Buffer.from(image.buffer).toString('base64') } });
+  }
+  return parts;
+}
+
 // Gemini native function-calling agent loop.
 const NEXUS_ROUNDS = 8;
-async function runGeminiAgent(system, history, userText, ctx) {
+async function runGeminiAgent(system, history, userParts, ctx) {
   const contents = [
     ...history.map(h => ({ role: h.role === 'assistant' ? 'model' : 'user', parts: [{ text: h.content }] })),
-    { role: 'user', parts: [{ text: userText }] },
+    { role: 'user', parts: Array.isArray(userParts) ? userParts : [{ text: String(userParts || '') }] },
   ];
   const actions = [];
   const askedLyrics = /\blyrics?\b/i.test(String(userText || ''));
@@ -1266,10 +1279,10 @@ export async function askNexus(userText, ctx = {}) {
   const speakerTag = ctx.scheduled
     ? 'scheduled action'
     : ctx.speaker ? `${ctx.speaker.name}${ctx.speaker.role === 'owner' ? ' (owner)' : ' (member)'}` : null;
-  addNexusTurn(chatId, 'user', speakerTag ? `[${speakerTag}] ${userText}` : userText);
+  addNexusTurn(chatId, 'user', `${speakerTag ? `[${speakerTag}] ` : ''}${userText}${ctx.image?.buffer?.length ? ' [image attached]' : ''}`);
 
   let result = null;
-  try { result = await runGeminiAgent(system, history, userText, ctx); }
+  try { result = await runGeminiAgent(system, history, buildUserParts(userText, ctx.image), ctx); }
   catch (e) { console.error('[RF] NEXUS Gemini failed:', e.message); }
   // No leading emoji — the command layer prepends the NEXUS marker, so adding one
   // here would double it.
