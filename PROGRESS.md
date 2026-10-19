@@ -633,3 +633,20 @@ the lyrics command sent TWO messages, antidelete still dead).**
   re-test: "naruto" 10 -> 10 stickers and 20 -> 20 (deep-pool backfill + tighter
   wallpaper gate). Zip rebuilt: 107,602 B (32 entries, 23 product files — adds
   rf/commands/pins.js + rf/commands/chat-tools.js; markers verified).
+- Round 10.1 (Oct 19, owner: "nexus should see who hes replying and use the
+  appropriate pronouns ... why you when its supposed to be he" — after a group
+  transcript where Fishy's `.Gemini` hit a 503 and NEXUS answered the owner with
+  "your backup brain", blaming the wrong person):
+  (1) PRONOUN/OWNERSHIP LAW: "you" is reserved for the person NEXUS is answering
+  this turn; any third party gets their name or he/she/they — never "you"/"your",
+  and their action is never pinned on the current speaker. A failed command
+  belongs to the member who ran it; a service outage is not treated as banter.
+  (2) OUTGOING-LINE ATTRIBUTION: recent-messages context now warns that
+  Owner-tagged outgoing lines may be the owner typing OR a command result/error
+  the bot sent for a member, credited to that member's request.
+  (3) QUOTED-REPLY NOTE: when the current speaker quotes someone, the prompt
+  spells out that the quoted words belong to their author, so NEXUS refers to
+  that person in the third person instead of "you".
+  Rig: nx-prompt all green plus new checks for the pronoun rule, bot-output
+  attribution, no-outage-roast, and the quoted third-party note. Zip rebuilt:
+  108,485 B (32 entries, 23 product files; markers verified).

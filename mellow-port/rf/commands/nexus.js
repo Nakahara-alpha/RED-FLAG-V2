@@ -55,7 +55,11 @@ async function chatContext(sock, chatId, limit = 15, charBudget = 1500) {
     if ((budget -= line.length) < 0) break;
     lines.unshift(line);
   }
-  return lines.length ? `[Recent messages in this chat, oldest first — each line names its sender; different lines can be DIFFERENT people:\n${lines.join('\n')}\n]` : '';
+  // Outgoing lines are ambiguous by nature: the bot runs on the owner's account,
+  // so BOTH the owner typing and a command result/error sent for a member show up
+  // as fromMe. Say that plainly so NEXUS credits a failed command to the person
+  // who ran it, not automatically to the owner or whoever speaks next.
+  return lines.length ? `[Recent messages in this chat, oldest first — each line names its sender; different lines can be DIFFERENT people. Outgoing lines marked Owner come from the account I run on: they may be the owner himself OR a command result/error the bot sent for a member. A bot result directly follows the command it answered — credit it to that member, not automatically to the Owner or the current speaker:\n${lines.join('\n')}\n]` : '';
 }
 
 // Which image (if any) should ride along with this turn — his own attachment
@@ -106,6 +110,14 @@ async function nameForJid(sock, chatId, jid) {
     if (rpn === pn || rpn === raw) return r.push_name;
   }
   return null;
+}
+
+// The quoted words may be someone else's even though the CURRENT speaker is the
+// one asking. Spell out the attribution and the pronoun rule so "he said X" never
+// comes back as "you said X" when the speaker is only quoting another member.
+// Exported for the rig tests.
+export function replyAttributionNote(speakerName, qLabel) {
+  return `[${speakerName} is replying to ${qLabel}. If you discuss the quoted words, attribute them to their author — name them or use he/she/they; do not address the current speaker as if the quoted words were theirs.`;
 }
 
 // Label for the author of a quoted message — whose words is the model looking at?
@@ -199,7 +211,7 @@ async function handleNexus(sock, msg, args, mellow) {
       const ourNums = [sock?.user?.id, sock?.user?.lid, ...ownerNumbers()].filter(Boolean).map(jidNum);
       const qName = qAuthor ? await nameForJid(sock, chatId, qAuthor) : null;
       const qLabel = quotedAuthorLabel(qAuthor, ourNums, () => qName);
-      prompt = `[${speaker.name} is replying to ${qLabel}:\n"""\n${quotedText.slice(0, 2000)}\n"""]\n\n${prompt}`;
+      prompt = `${replyAttributionNote(speaker.name, qLabel)}\n"""\n${quotedText.slice(0, 2000)}\n"""]\n\n${prompt}`;
     }
     if (mentions.length) {
       // Show RESOLVED phone numbers — @lid digits are not phone numbers and the
