@@ -650,3 +650,39 @@ the lyrics command sent TWO messages, antidelete still dead).**
   Rig: nx-prompt all green plus new checks for the pronoun rule, bot-output
   attribution, no-outage-roast, and the quoted third-party note. Zip rebuilt:
   108,485 B (32 entries, 23 product files; markers verified).
+- Round 10.2 (Oct 19, owner: ".p son meme" returned literal family sons; "could
+  nexus access giphy keyword-based searches like pinterest"; wants BOTH
+  autoplaying GIFs and WhatsApp stickers):
+  (1) PINTEREST NOW USES PINTEREST'S OWN RANKING (keyless): the primary source
+  is Pinterest's public web-search endpoint (/resource/BaseSearchResource/get/,
+  headers X-Pinterest-PWS-Handler + X-Pinterest-AppState, no key/cookies/login)
+  — the same ranking the Pinterest app/site serves. Bing remains only the last
+  resort. pickSearchImage() prefers 736x/474x/236x, skips HEIC; for meme asks
+  ("meme"/"funny" in the query) results are RE-RANKED by the community's own
+  tell — 😭/😂/🤣/💀/😹 in the title/alt first, then meme/funny titles, then
+  query-word matches; nothing is filtered, only reordered. pinterestSearchUrls
+  now collects a deep candidate pool (>=50, cap 250, max 8 pages) and sorts by
+  score before slicing. Live "son meme": top 5 are "Son the sheep 😭😭😭",
+  "son😭😭😭", "Son😭😭", "Just a chill son 😭 😭", "son 😭😭😭😭" — the exact
+  wordplay memes, not family photos. pinterest-test 45/45 incl. new score checks.
+  (2) NEW KEYLESS GIPHY PLUGIN (plugins/rf-giphy.js): ".gif <query> [count]"
+  sends autoplaying MP4s (video + gifPlayback: true), ".gif sticker <query>
+  [count]" makes WhatsApp stickers — both default 1, max 10 GIFs / 20 stickers.
+  Reads Giphy's own public search page (no API key; api.giphy.com is 401), then
+  uses stable media.giphy.com/media/<id>/giphy.{mp4,webp,gif} CDN URLs. Sticker
+  search results are only trusted when EVERY query token appears in the slug —
+  live "son meme" sticker search returned Goku/music (unrelated), so the plugin
+  falls back to the GIF results and stickerizes those (real Giphy media).
+  Animated stickers over WhatsApp's 500KB cap are rebuilt by ffmpeg (10fps,
+  libwebp_anim, quality 40 -> ~296KB for a 120-frame cat) with STICKER_PACKNAME
+  Exif re-applied via node-webpmux; if ffmpeg is missing it returns a real
+  static sticker (<100KB). Exact-count backfill + honest shortfall lines; owner
+  gate enforced inside the plugin like .p. Registered in .menu (Media) and in
+  NEXUS's KEY_COMMAND_HINTS + run_command examples. giphy-test 46/46 (live
+  search, son-meme fallback, MP4 magic, animated sticker <=500KB, dry-run
+  gifPlayback, owner gate, usage). Dry-run counts: ".gif cat 3" -> 3 videos;
+  ".gif sticker cat 3" -> 3 stickers in ~11s.
+  Rig: pinterest 45/45, giphy 46/46, nx-prompt all green (incl. new gif hint
+  checks), vis 19/19, sm 11/11, ov 7/7, vv 6/6, ad-test all scenarios. Zip
+  rebuilt: 123,830 B (35 entries, 25 product files — adds plugins/rf-giphy.js
+  and rf/commands/menu.js; markers verified).

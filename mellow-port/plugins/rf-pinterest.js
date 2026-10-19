@@ -4,8 +4,10 @@
 //   1. Official Pinterest API (/v5/search/partner/pins) — used the moment
 //      PINTEREST_ACCESS_TOKEN, or PINTEREST_APP_ID + PINTEREST_APP_SECRET,
 //      is set in the env (client-credentials token, cached ~25 days).
-//   2. Bing's image index of Pinterest (no key; real i.pinimg.com images) —
-//      the day-one source while the API app/beta access is pending.
+//   2. Pinterest's own public web search (keyless, login-free) — the SAME
+//      ranking the Pinterest app/site uses, which is what makes "son meme"
+//      return the SON wordplay memes instead of literal family photos.
+//   3. Bing's image index of Pinterest — last resort only (poor meme queries).
 //
 // Never invents results: if every source comes back empty, the command says
 // exactly that. If downloads/conversions/sends fail, they are counted and
@@ -112,6 +114,111 @@ async function pinterestToken() {
   if (!res.ok || !j.access_token) throw new Error(`token HTTP ${res.status}`);
   _token = { value: j.access_token, at: Date.now() };
   return _token.value;
+}
+
+// Pinterest's own web search API — keyless and login-free. This is the SAME
+// ranking the Pinterest app/website uses, which is the whole point: Bing's
+// "son meme pinterest" index returned literal family-son photos, while
+// Pinterest itself returns the SON wordplay memes. Only the PWS handler header
+// is required (verified live); no cookies/CSRF/API key. Results are
+// `resource_response.data.results`; pagination is `resource_response.bookmark`.
+const PWS_HANDLER = "www/index.js";
+
+// Search items carry multiple CDN sizes. Prefer 736x (sharp but not a huge
+// original); skip non-WhatsApp image types (HEIC originals) so the download
+// path never gets a file WhatsApp can't display.
+export function pickSearchImage(item) {
+  const images = item?.images || {};
+  for (const size of ["736x", "474x", "236x", "orig"]) {
+    const u = images[size]?.url;
+    if (u && /\.(jpe?g|png|webp)$/i.test(String(u).split("?")[0])) return u;
+  }
+  return null;
+}
+
+// "son meme" needs the SON wordplay memes, not literal family photos. Pinterest's
+// own ranking is close, but ads/off-topic pins sneak in. For meme asks, the
+// community's own signal is the crying/laughing emoji in the title ("son😭😭😭")
+// — the owner confirmed that's the definitive tell. Rank those first, then
+// titles that literally say meme/funny, then query-word matches. This only
+// reranks Pinterest results; it never invents pins.
+const MEME_EMOJI_RE = /[\u{1F62D}\u{1F602}\u{1F923}\u{1F480}\u{1F639}]/u;
+const escRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+export function scoreSearchItem(item, query) {
+  const title = String(item?.title || item?.grid_title || "");
+  const alt = String(item?.alt_text || item?.auto_alt_text || "");
+  const text = `${title} ${alt}`;
+  const q = String(query || "").toLowerCase().trim();
+  const memeAsk = /\bmeme\b|\bfunny\b/.test(q);
+  let score = 0;
+  if (MEME_EMOJI_RE.test(text)) score += memeAsk ? 10 : 1;
+  if (memeAsk && /\bmeme\b|\bfunny\b/i.test(title)) score += 5;
+  for (const t of q.split(/\s+/).filter((w) => w.length >= 2 && !/^(meme|funny)$/.test(w))) {
+    const word = new RegExp(`\\b${escRe(t)}\\b`, "i");
+    if (word.test(title)) score += 4;
+    else if (title.toLowerCase().includes(t)) score += 1;
+    if (word.test(alt)) score += 1;
+  }
+  return score;
+}
+
+export async function pinterestSearchUrls(query, want, seed = []) {
+  const urls = [...seed];
+  if (want <= urls.length) return urls.slice(0, want);
+  const seen = new Set(urls.map((u) => String(u).split("?")[0]));
+  const candidates = [];
+  const seenBookmarks = new Set();
+  let bookmark = "";
+  // Always look at ~2 pages for small asks so a high-signal pin on page 2 can
+  // outrank a page-1 ad/off-topic pin. Large sticker asks still stop once the
+  // pool is full.
+  const collectTarget = Math.min(Math.max(want - urls.length, 50), 250);
+  const source = `/search/pins/?q=${encodeURIComponent(query)}`;
+  const api = `https://www.pinterest.com/resource/BaseSearchResource/get/?source_url=${encodeURIComponent(source)}&data=`;
+  for (let page = 0; page < 8 && candidates.length < collectTarget; page++) {
+    const data = {
+      options: {
+        query,
+        scope: "pins",
+        bookmarks: [bookmark],
+        page_size: 25,
+        field_set_key: "unauth_react",
+        no_fetch_context_on_resource: false,
+      },
+      context: {},
+    };
+    const res = await fetch(api + encodeURIComponent(JSON.stringify(data)), {
+      headers: {
+        "User-Agent": UA,
+        Accept: "application/json, text/javascript, */*; q=0.01",
+        "X-Pinterest-PWS-Handler": PWS_HANDLER,
+        "X-Pinterest-AppState": "active",
+        "X-Pinterest-Source-Url": source,
+        Referer: `https://www.pinterest.com${source}`,
+        "Accept-Language": "en-US,en;q=0.9",
+      },
+    });
+    if (!res.ok) throw new Error(`search HTTP ${res.status}`);
+    const j = await res.json().catch(() => ({}));
+    const rr = j?.resource_response;
+    if (!rr || rr.status !== "success") throw new Error(`search ${rr?.status || "failed"}`);
+    for (const item of Array.isArray(rr.data?.results) ? rr.data.results : []) {
+      if (item?.type === "story") continue; // stories/ads aren't search pins
+      const img = pickSearchImage(item);
+      if (!img) continue;
+      const key = String(img).split("?")[0];
+      if (seen.has(key)) continue;
+      seen.add(key);
+      candidates.push({ img, score: scoreSearchItem(item, query), order: candidates.length });
+    }
+    const next = rr.bookmark;
+    if (!next || next === "-end-" || seenBookmarks.has(next)) break;
+    seenBookmarks.add(next);
+    bookmark = next;
+  }
+  candidates.sort((a, b) => b.score - a.score || a.order - b.order);
+  return [...urls, ...candidates.map((c) => c.img)].slice(0, want);
 }
 
 async function pinterestApiUrls(query, want) {
@@ -288,9 +395,10 @@ export default {
       ? Math.min(Math.max(count || STICKER_DEFAULT, 1), STICKER_CAP)
       : Math.min(Math.max(count || IMG_DEFAULT, 1), IMG_CAP);
 
-    // 1) official API when configured, 2) Bing index of Pinterest, else say so.
-    // Overfetch candidates: some pinimg URLs are dead or fail conversion, and the
-    // command must still deliver the asked-for count instead of coming up short.
+    // 1) official API when configured, 2) Pinterest's own keyless web search,
+    // 3) Bing index only as the last resort. Overfetch candidates: some pinimg
+    // URLs are dead or fail conversion, and the command must still deliver the
+    // asked-for count instead of coming up short.
     // Sticker mode is far hungrier: ratio-rejected posters/wallpapers consume a
     // candidate without producing a sticker, so ask for ~6x the count + slack.
     const sourceWanted = stickerMode
@@ -302,6 +410,16 @@ export default {
       if (api) urls = api;
     } catch (err) {
       console.error("pinterest api:", err?.message || err);
+    }
+    // Pinterest's own web search is the keyless, zero-config source — and the
+    // only one with Pinterest's actual ranking. Use it to fill the pool even
+    // when the official API returned a page; Bing is the last resort.
+    if (urls.length < sourceWanted) {
+      try {
+        urls = await pinterestSearchUrls(query, sourceWanted, urls);
+      } catch (err) {
+        console.error("pinterest web search:", err?.message || err);
+      }
     }
     if (!urls.length) {
       try {

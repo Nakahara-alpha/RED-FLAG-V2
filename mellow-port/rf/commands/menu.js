@@ -74,6 +74,7 @@ const SECTIONS = [
     ['meme', 'meme <top> | <bottom> (reply to image)', 'Classic meme text overlay', 'reply → meme me | also me'],
     ['quote', 'quote [dark|light] [sticker] <text>', 'Styled quote card (or reply)', 'quote light sticker no wahala'],
     ['sticker', 'sticker (reply to image/video)', 'Make a sticker', 'reply → sticker', ['s']],
+    ['gif', 'gif <query> [count] · gif sticker <query> [count]', 'Giphy GIFs (autoplay) or WhatsApp stickers', 'gif cat 3', ['giphy']],
     ['toimg', 'toimg (reply to sticker)', 'Sticker → image', 'reply → toimg'],
     ['qr', 'qr <text>', 'Generate a QR code', 'qr https://mysite.com'],
     ['qrread', 'qrread (reply to image)', 'Decode a QR from an image', 'reply → qrread'],
