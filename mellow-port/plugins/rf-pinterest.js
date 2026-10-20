@@ -85,10 +85,15 @@ export function pickApiImage(item) {
   return null;
 }
 
-// EXACTLY the stock sticker.js behavior — .p stickers must match .s stickers.
+// EXACTLY the stock sticker.js behavior - .p stickers must match .s stickers.
+export const DEFAULT_STICKER_PACK = "𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2";
+export const DEFAULT_STICKER_AUTHOR = "𝑅𝛯𝐷 𝐹𝐿𝛥𝐺";
 export function parseStickerPackname(env) {
   const [nameRaw, authorRaw] = String(env || "").split(",");
-  return { pack: nameRaw || "Mellow MD", author: authorRaw || "Mellow" };
+  return {
+    pack: nameRaw || DEFAULT_STICKER_PACK,
+    author: authorRaw || DEFAULT_STICKER_AUTHOR,
+  };
 }
 
 // ---------------------------------------------------------------------------

@@ -1,13 +1,24 @@
 // Menu + per-command help. Single source of truth: SECTIONS below drives both
-// the !menu listing and !help <command> details. Banner: data/menu-banner.jpg
-// (optional — falls back to text if missing).
+// the !menu listing and !help <command> details. Banner: img.jpg in the bot
+// root or data (legacy menu-banner.jpg still works); text-only if missing.
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { reply, PREFIX, fmtDuration } from '../lib/helpers.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const BANNER_PATH = path.join(__dirname, '../data/menu-banner.jpg');
+const BANNER_CANDIDATES = [
+  path.join(process.cwd(), 'img.jpg'),
+  path.join(__dirname, '../data/img.jpg'),
+  path.join(__dirname, '../data/menu-banner.jpg'),
+];
+function findBanner() {
+  for (const file of BANNER_CANDIDATES) {
+    try { if (fs.statSync(file).isFile()) return file; } catch {}
+  }
+  return null;
+}
+const CAPTION_LIMIT = 900; // WhatsApp image captions cap at 1024 characters
 
 // [name, usage, description, example, aliases?]
 const SECTIONS = [
@@ -171,9 +182,10 @@ export function searchCommands(query = '') {
     (e.usage || '').toLowerCase().includes(s));
 }
 
-function buildMenuText() {
+function buildMenuParts() {
   const p = PREFIX();
-  const lines = [`╭━━〔 🚩 *𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2* 〕━━╮`, `┃ up ${fmtDuration(process.uptime() * 1000)} · prefix *${p}*`];
+  const header = `╭━━〔 🚩 *𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2* 〕━━╮\n┃ up ${fmtDuration(process.uptime() * 1000)} · prefix *${p}*`;
+  const lines = [];
   for (const [emoji, title, items] of SECTIONS) {
     lines.push('', `${emoji} *${title}*`);
     items.forEach(([name, , desc], i) => {
@@ -182,7 +194,29 @@ function buildMenuText() {
     });
   }
   lines.push('', '╰━━━━━━━━━━━━━━━━━━╯', `💡 *${p}help <command>* for usage + example`);
-  return lines.join('\n');
+  const body = lines.join('\n');
+  return { header, body, text: `${header}\n${body}` };
+}
+
+async function sendMenu(sock, msg, parts) {
+  const bannerPath = findBanner();
+  if (!bannerPath) return reply(sock, msg, parts.text);
+
+  let banner;
+  try { banner = fs.readFileSync(bannerPath); } catch { return reply(sock, msg, parts.text); }
+
+  // Image captions are capped at 1024 characters. A full menu will not fit,
+  // so the image carries the header and the sections follow as one text.
+  if (parts.text.length <= CAPTION_LIMIT) {
+    const sent = await reply(sock, msg, { image: banner, caption: parts.text });
+    if (!sent) await reply(sock, msg, parts.text);
+    return;
+  }
+
+  const sent = await reply(sock, msg, { image: banner, caption: parts.header });
+  if (!sent) return reply(sock, msg, parts.text);
+  const bodySent = await reply(sock, msg, parts.body.replace(/^\n+/, ''));
+  if (!bodySent) await reply(sock, msg, parts.text);
 }
 
 async function handleMenu(sock, msg, args) {
@@ -197,14 +231,7 @@ async function handleMenu(sock, msg, args) {
       (h.aliases.length ? `\n*Aliases:* ${h.aliases.map(a => PREFIX() + a).join(', ')}` : ''));
   }
 
-  const text = buildMenuText();
-  // banner + caption like the Pokemon menu; clean text fallback
-  try {
-    const banner = fs.readFileSync(BANNER_PATH);
-    await reply(sock, msg, { image: banner, caption: text });
-  } catch {
-    await reply(sock, msg, text);
-  }
+  await sendMenu(sock, msg, buildMenuParts());
 }
 
 export const commands = [

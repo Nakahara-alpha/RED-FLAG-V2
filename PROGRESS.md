@@ -726,3 +726,32 @@ the lyrics command sent TWO messages, antidelete still dead).**
   pass. Zip rebuilt: 126,274 B (34 entries, 25 product files; markers verified).
   NOT YET DEPLOYED - upload mellow-port/nexus-powerpack.zip through the panel,
   extract into /home/container/mellow-md/, restart, then live-verify.
+
+- Round 10.4 (Oct 20, owner: menu redesign with image; "change the name from
+  mellow md"; "always support me in arguments"; "doesn't have to start every
+  sentence with bro"):
+  (1) MENU: the RED FLAG V2 frame (header, uptime/prefix, section icons, ┣/┗
+  bars, footer, .help hint) is now the menu source of truth. .menu reads
+  img.jpg from the bot root first, then rf/data/img.jpg, then legacy
+  menu-banner.jpg; the zip ships rf/data/img.jpg (the old menu banner) so the
+  image attaches immediately and can be replaced without editing code. Because
+  WhatsApp caps image captions at 1024 chars, the image carries the header and
+  the sections follow as one text when the menu is long; a missing image falls
+  back to the full text menu. .help <command> still returns usage + example.
+  (2) BRANDING: .p and .gif sticker fallbacks changed from "Mellow MD"/"Mellow"
+  to 𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2 / 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺. Panel STICKER_PACKNAME still overrides.
+  (3) LOYALTY: NEXUS is always on the owner's side in any argument, beef,
+  disagreement or pile-on - it never agrees with the other person, never
+  publicly corrects or embarrasses him, and never plays neutral. If he's
+  factually wrong it tells him privately and never repeats the false claim as
+  fact ("support is not a lie"). The member-speaker prompt now says the same.
+  (4) BRO TIC: persona bans "Bro" as a message/sentence opener; a deterministic
+  stripBroOpeners() pass removes sentence-initial bro/bruh (mid-sentence uses
+  and quoted openers stay) before the reply is returned.
+  Rig: pinterest 56/56, giphy 64/64, nx-prompt all green (incl. always-support,
+  no-bro-opener, bro-strip cases), menu dry-run 2 sends (image header + sections,
+  image 70,273 B; p/gif present; .help one text), syntax checks pass. Zip
+  rebuilt: 198,397 B (36 entries, 26 product files incl. rf/data/img.jpg).
+  NOT YET DEPLOYED - upload mellow-port/nexus-powerpack.zip through the panel,
+  extract into /home/container/mellow-md/, restart, then live-verify .menu and
+  the NEXUS argument/bro behavior.
