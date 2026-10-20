@@ -164,12 +164,9 @@ async function handleNexus(sock, msg, args, mellow) {
   const text = args.join(' ').trim();
   if (!text) {
     return reply(sock, msg,
-      `⚡ *NEXUS* — your assistant brain. Just talk to me (no prefix needed):\n` +
-      `• *nexus remind me to call mum at 6pm*\n` +
-      `• *nexus add CSC201 exam 2026-07-20 9am*\n` +
-      `• *nexus I spent 1500 on lunch*\n` +
-      `• *nexus what's due this week?*\n\n` +
-      `*${PREFIX()}nexus memory* · *${PREFIX()}nexus forget <id>* · *${PREFIX()}nexus reset*`);
+      `⚡ *NEXUS* — your assistant brain. Talk to me normally, no prefix needed. ` +
+      `Reminders, notes, music, stickers, group admin — just say what you need.\n\n` +
+      `*${PREFIX()}menu* for the full command list · *${PREFIX()}nexus memory* · *${PREFIX()}nexus reset*`);
   }
   if (!nexusReady()) {
     return reply(sock, msg, '⚡ NEXUS needs a *GEMINI_API_KEY* in config.env (free at aistudio.google.com — several comma-separated keys spread the rate limit), then restart.');
@@ -249,7 +246,10 @@ async function handleNexus(sock, msg, args, mellow) {
         }
       } catch (e) { console.error('[RF] nexus media fetch failed:', e.message); }
     }
-    const { text: answer } = await askNexus(prompt, { sock, msg, mellow, chatId, isGroup: chatId.endsWith('@g.us'), mentions, speaker, image });
+    const { text: answer } = await askNexus(prompt, { sock, msg, mellow, chatId, isGroup: chatId.endsWith('@g.us'), mentions, speaker, image, userText: text });
+    // A media/GIF/sticker command already posted the actual reply. If the model
+    // had nothing genuine to add, stay silent instead of sending a receipt.
+    if (!answer) return;
     const out = `⚡ ${answer}`;
     return reply(sock, msg, { text: out, mentions: await resolveMentions(sock, chatId, out, mentions) });
   } catch (err) {

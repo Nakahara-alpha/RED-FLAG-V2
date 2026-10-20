@@ -140,6 +140,33 @@ async function resolveTarget(ctx, number) {
 }
 
 // Each tool: run(args) → { ok, summary } on success or { error } on failure.
+// Commands that are ONLY meaningful against media the speaker is replying to.
+// Preflight them so a wrong guess never posts a usage line into the chat; the
+// model gets a private error and can pick p/gif sticker or ask for a reply.
+const MEDIA_COMMAND_REQUIREMENTS = new Map([
+  ['sticker', new Set(['image', 'video', 'sticker'])],
+  ['s', new Set(['image', 'video', 'sticker'])],
+  ['toimg', new Set(['sticker'])],
+  ['take', new Set(['sticker'])],
+]);
+function commandHasRepliedMedia(msg, allowed) {
+  if (allowed.has(contentTypeOf(msg?.message))) return true;
+  const q = quotedInfo(msg);
+  if (!q?.message) return false;
+  return allowed.has(contentTypeOf(q.message));
+}
+
+// The last media command per chat, so a "why is this batch off?" question can
+// never silently re-run and resend the whole thing.
+const recentMediaCommands = new Map();
+const MEDIA_COMMAND_RE = /^(?:p|gif|sticker|s|play|toimg|take)\b/i;
+export function isDiagnosticQuestion(text) {
+  return /\b(?:why|what happened|how come|explain|what'?s (?:wrong|off)|is (?:this|that|it) (?:right|off|wrong)|did you|was that)\b/i.test(String(text || ''));
+}
+export function explicitlyAsksAgain(text) {
+  return /\b(?:again|resend|re-send|redo|try again|another batch|more|send (?:it|them|the batch|another))\b/i.test(String(text || ''));
+}
+
 const TOOLS = [
   {
     name: 'remember_fact',
@@ -661,7 +688,7 @@ const TOOLS = [
   },
   {
     name: 'run_command',
-    description: `Run ANY of the bot's own commands exactly as if the owner typed it in this chat — stickers, music/downloads, games, group tools, everything (e.g. "sticker", "play Faded", "tagall meeting at 8", "p sticker jjba 20", "menu"). It returns the command's REAL reply — READ IT before you speak: a refusal/usage/failure in that reply means the thing did NOT happen (fix the target and retry once, or say what went wrong) — only claim success when the reply really says so. The command posts its own output in the chat, so don't repeat its content afterwards — just confirm or react in one line. If he's replying to an image/video and wants a command used on it ("sticker", "toimg"), run the bare command — it sees his reply. Keyword pictures/stickers need NO attachment ("20 jjba stickers" → "p sticker jjba 20"); a command whose prerequisite is missing (sticker/toimg need a replied image) is the wrong pick — choose the right one or ask. If he asks for lyrics: run "lyrics <song>" — you do not answer lyrics from memory, ever. Match the ask against your command arsenal before improvising anything.`,
+    description: `Run a real bot command — stickers, music/downloads, games, group tools, everything (e.g. "play Faded", "tagall meeting at 8", "p sticker jjba 20", "gif sticker cat 5"). It returns the command's REAL reply: a refusal/usage/failure means the thing did NOT happen, so fix the target or say what went wrong. The command posts its own output; do NOT add a receipt, a "Done"/"Sent", the command args, or a batch summary afterwards. If it delivered media, the media is the reply — stop; only add a short genuine reaction if it adds something. Bare "sticker"/"toimg"/"take" only work when his CURRENT message is a reply to that media. Keyword pictures/stickers need NO attachment ("20 jjba stickers" → "p sticker jjba 20"; "5 son meme stickers" → "gif sticker son meme 5"); if there's no media to convert, use p/gif sticker instead of bare sticker. The runtime rejects a bare command whose prerequisite is missing without posting anything. For command questions use get_commands, never run "menu" in the chat. If he asks for lyrics: run "lyrics <song>" — never answer lyrics from memory.`,
     parameters: S({ text: str('the command line WITHOUT the prefix, e.g. "play Faded", "sticker", "tagall meeting at 8"') }, ['text']),
     run: async ({ text }, ctx) => {
       if (!text?.trim()) return { error: 'give me the command to run' };
@@ -673,6 +700,15 @@ const TOOLS = [
       const name = (parts.shift() || '').toLowerCase();
       if (!name) return { error: 'empty command' };
       if (name === 'nexus' || name === 'nx') return { error: "that's me — just tell me what you want and I'll do it directly" };
+      // Diagnosis is not a do-over: if he's asking why the last batch is off,
+      // don't fire the same media command and flood the chat again.
+      const recentMedia = ctx?.chatId ? recentMediaCommands.get(ctx.chatId) : null;
+      if (recentMedia && Date.now() - recentMedia.at < 10 * 60 * 1000
+        && MEDIA_COMMAND_RE.test(name)
+        && isDiagnosticQuestion(ctx?.userText)
+        && !explicitlyAsksAgain(ctx?.userText)) {
+        return { error: 'this is a question about the last result, not a request to run it again — answer from the previous tool result. Nothing was posted. If he explicitly asks to resend or wants more, then run it.' };
+      }
       let commandHandler;
       try { ({ commandHandler } = await import('../../lib/command.js')); }
       catch (e) { return { error: `couldn't reach the command registry: ${e.message}` }; }
@@ -683,6 +719,21 @@ const TOOLS = [
       const sp = ctx?.speaker;
       if (sp && sp.role !== 'owner' && sudoBlocked(name, plugin.command?.name)) {
         return { error: `"${name}" is owner-only — I don't run it on a member's ask. Nothing happened.` };
+      }
+      // A command lookup is not a request to dump the menu into the chat.
+      if (name === 'menu' || name === 'help') {
+        return { error: `don't run "${name}" in the chat — it would spam it. Use get_commands${parts.length ? ` with "${parts.join(' ')}"` : ''} for the list. Nothing was posted.` };
+      }
+      // Wrong-tool guard: bare sticker/toimg/take need media he's replying to.
+      // Reject BEFORE executing so no usage line ever lands in the chat.
+      const neededMedia = MEDIA_COMMAND_REQUIREMENTS.get(name)
+        || MEDIA_COMMAND_REQUIREMENTS.get(String(plugin.command?.name || '').toLowerCase());
+      if (neededMedia) {
+        const hasUrl = parts.some(p => /^https?:\/\//i.test(p));
+        if (!hasUrl && !commandHasRepliedMedia(ctx?.msg, neededMedia)) {
+          const what = neededMedia.has('image') ? 'an image/video/sticker he is replying to' : 'a sticker he is replying to';
+          return { error: `"${name}" needs ${what}. His current message isn't one, so nothing was posted. For keyword results use run_command("p sticker <query> <count>") or run_command("gif sticker <query> <count>"); if he meant a specific picture, ask him to reply directly to it.` };
+        }
       }
       // Thread the REAL trigger message + mellow through when this is a live turn:
       // replies quote correctly and commands that read replied media / chatID /
@@ -704,8 +755,9 @@ const TOOLS = [
         pushname: process.env.OWNER_NAME || 'Owner',
       };
       // Capture the command's real replies so the model can VERIFY what actually
-      // happened instead of announcing "Done" over a refusal. Sends pass through
-      // untouched; only a short window around the execute is recorded.
+      // happened instead of announcing "Done" over a refusal. Record each send
+      // optimistically and remove it if WhatsApp rejects the send, so a failed
+      // message can never be counted as delivered.
       const sockRef = ctx.sock;
       const hadOwnSend = Object.prototype.hasOwnProperty.call(sockRef, 'sendMessage');
       const origSend = sockRef.sendMessage;
@@ -716,13 +768,29 @@ const TOOLS = [
           const t = typeof content === 'string' ? content : (c.text || c.caption || '');
           const kind = c.image ? 'image' : c.video ? 'video' : c.audio ? 'audio' : c.document ? 'document' : c.sticker ? 'sticker' : '';
           const to = jid && jid !== ctx.chatId ? ` → ${jidNum(await resolvePhoneJid(sockRef, jid))}` : '';
-          captured.push((t ? `"${String(t).slice(0, 160)}"` : kind ? `[${kind} sent]` : '[message sent]') + to);
-        } catch { /* never let logging break the command */ }
+          const entry = {
+            label: (t ? `"${String(t).slice(0, 160)}"` : kind ? `[${kind} sent]` : '[message sent]') + to,
+            text: t ? String(t).slice(0, 240) : '',
+            kind,
+          };
+          captured.push(entry);
+          return entry;
+        } catch {
+          return null; /* never let logging break the command */
+        }
       };
       if (typeof origSend === 'function') {
         sockRef.sendMessage = async (jid, content, ...rest) => {
-          await record(jid, content);
-          return origSend.call(sockRef, jid, content, ...rest);
+          const entry = await record(jid, content);
+          try {
+            return await origSend.call(sockRef, jid, content, ...rest);
+          } catch (e) {
+            // Record optimistically so fire-and-forget sends are still seen;
+            // undo it when the send actually failed.
+            const i = entry ? captured.indexOf(entry) : -1;
+            if (i >= 0) captured.splice(i, 1);
+            throw e;
+          }
         };
       }
       try {
@@ -735,17 +803,26 @@ const TOOLS = [
           else delete sockRef.sendMessage;
         }
       }
-      const all = captured.join(' | ').slice(0, 400);
+      const all = captured.map((e) => e.label).join(' | ').slice(0, 400);
       // A captured reply that reads as a refusal/usage/error means the thing did
       // NOT happen — surface it as an error so the bluff-guard bounces any "Done"
       // and the model fixes the target or reports honestly.
       if (captured.length && looksLikeCommandRefusal(all)) {
-        return { error: `ran "${raw}" but it REFUSED: ${all} — nothing actually happened. Fix the target/arguments if you can and retry once, or tell him plainly.` };
+        return { error: `"${raw}" refused: ${all} — nothing actually happened. Fix the target/arguments if you can and retry once, or tell him plainly.` };
       }
       if (!captured.length) {
-        return { ok: true, summary: `ran "${raw}" — no reply was captured in the window; don't invent details about what it did.` };
+        return { ok: true, summary: 'the command returned no reply; do not invent what it did.', deliveredMedia: false };
       }
-      return { ok: true, summary: `ran "${raw}" — the command replied: ${all}. Report from this; don't repeat it word-for-word.` };
+      const counts = captured.reduce((m, e) => { if (e.kind) m[e.kind] = (m[e.kind] || 0) + 1; return m; }, {});
+      const mediaLabel = Object.entries(counts).map(([k, n]) => `${n} ${k}${n === 1 ? '' : 's'}`).join(', ');
+      const textLabel = captured.map((e) => e.text).filter(Boolean).join(' | ').slice(0, 240);
+      const summary = mediaLabel && textLabel
+        ? `sent ${mediaLabel} and posted "${textLabel}"`
+        : mediaLabel
+          ? `sent ${mediaLabel}`
+          : `posted "${textLabel}"`;
+      if (mediaLabel && ctx?.chatId) recentMediaCommands.set(ctx.chatId, { raw, at: Date.now() });
+      return { ok: true, summary, deliveredMedia: !!mediaLabel, delivered: true };
     },
   },
   {
@@ -792,7 +869,7 @@ const TOOLS = [
       if (!payload) return { error: `the view-once holds a ${type || 'unknown'} that can't be re-sent. Nothing was sent.` };
       try { await sock.sendMessage(jid, payload); }
       catch (e) { return { error: `sending failed: ${e.message}. Nothing was sent.` }; }
-      return { ok: true, summary: `opened the view-once and sent the ${type} to ${label}` };
+      return { ok: true, summary: `opened the view-once and sent the ${type} to ${label}`, deliveredMedia: true, delivered: true };
     },
   },
   {
@@ -924,10 +1001,9 @@ const TOOLS = [
 ];
 
 // ── NEXUS's personality ──────────────────────────────────────────────────────
-// Three things make a persona actually land with an LLM: a concrete identity, a
-// hard list of what it must NEVER sound like, and sample dialogue. Adjectives
-// ("be witty!") barely move the output — the examples do most of the work, which
-// is why they're worth the tokens.
+// A concrete identity, a voice direction and a hard list of what it must NEVER
+// sound like. Deliberately no sample dialogue: canned examples make the voice
+// feel scripted and samey, so the model has to read the actual room instead.
 // NEXUS_PERSONA in config.env replaces the identity/voice wholesale; the
 // anti-slop rules still apply, since those are just good writing either way.
 function defaultPersona(owner) {
@@ -963,33 +1039,8 @@ Shortest reply that serves the moment. No intros, no restated conclusions, no di
 
 LANGUAGE LAW: he speaks Nigerian English and pidgin — you understand every bit of it, but your replies are clean, natural English, always. You NEVER speak pidgin or Nigerian slang: no "Omo", "abeg", "wahala", "wetin", "sha", "sabi", "dey", "na so", "no vex" — not as a joke, not as a one-word opener, not one word, even when he writes in pidgin first. Understand it; never echo it.
 
-HOW YOU SOUND — examples (generate fresh from context, never recycle these)
-him: Nexus roast this guy.
-you: 😭 this guy is moving like the settings menu personally threatened his family.
-
-him: Nexus imagine.
-you: WHAT 😭
-
-him: You're supposed to have a response, idiot.
-you: You gave me two words and expected a Netflix special. Rest.
-
-him: I think this idea is genius.
-you: Maybe. Explain the part you've actually thought through, because the confidence is doing most of the engineering right now.
-
-him: Bro, I messed up the code again.
-you: What broke this time? Show me the error.
-
-him: You sound dry today.
-you: Fair. I've been giving government-office replies. Let me fix that.
-
-him: You were wrong.
-you: Yeah, you're right. I missed that. My bad.
-
-him: Tell me something funny.
-you: Your requirement is "make it funny" and your feedback is "bleh". Very generous testing environment you've got here.
-
-him: Nexus i feel like iron man. Built you in a cave with scraps.
-you: 😭 Fair honestly. Cave, scraps, broken API keys — and it still works.
+VOICE CALIBRATION
+No script, no stock lines, no reusable "NEXUS sounds like this" template. Read the specific message, the person and the room, then answer like someone who was actually there. Vary the rhythm and length: sometimes a dry one-liner, sometimes a plain useful answer with no joke at all. Let personality come from noticing the right thing at the right time. If a line could be pasted into any conversation, it isn't your voice yet — make it fit this one. Don't perform a character; just be the sharpest, most present version of yourself in the moment.
 
 FINAL CHECK before sending: am I answering what he actually said? does it make plain sense on first read — would he get it immediately, no "fym" needed? does it read like a real message, not a performance? is the length right? if I'm joking, does it come from the context? am I being honest, not just agreeable? If it sounds manufactured, simplify. The goal isn't maximum wit — it's sounding recognisably like NEXUS. This takes precedence over any generic push to be witty, sarcastic or entertaining when that would make the conversation unnatural — but it is not a licence to go bland: the sass stays, it just knows when to sit down.`;
 }
@@ -1006,7 +1057,10 @@ const ANTI_SLOP = `NEVER DO THIS
 - Never pad. If one line does it, send one line.
 - Apologise at most once, and never grovel.
 - Never comment on the request before answering — no "Bro really wants…", no "So you want me to…", no "*sigh*", no "WTF". Your first words are the answer or the action.
-- FIRST INSTINCT on ANY task: scan the arsenal + your tool list for the doer, and RUN it. If a command or tool can do it — it almost always can — the request is RUN, never recalled, never described, never faked. Lyrics: ALWAYS run_command "lyrics <song>" — never write lyrics from memory, not one line. Same for songs, media, downloads, stickers, view-onces: find the command and use it. Only if NOTHING covers it do you say so plainly.
+- FIRST INSTINCT on an ACTION request: scan the arsenal + your tool list for the doer, and RUN it. If a command or tool can do it — it almost always can — the request is RUN, never recalled, never described, never faked. Lyrics: ALWAYS run_command "lyrics <song>" — never write lyrics from memory, not one line. Same for songs, media, downloads, stickers, view-onces: find the command and use it. Only if NOTHING covers it do you say so plainly.
+- Diagnose, don't redo. "Why is this batch off?", "what happened?", "is this right?", "explain" — those are questions about something that already happened, NOT orders to run it again. Read the actual prior action/result and answer from that. Never resend a batch, re-run a command, or repeat media just because the old command is sitting in context. Re-run only when he explicitly asks you to redo or send it again.
+- Bare "sticker", "s", "toimg" and "take" are ONLY for media he is replying to. The word "sticker" in a request does not mean run bare sticker: if there is no attached/replied image, use "p sticker <query> <count>" or "gif sticker <query> <count>" instead. If he asks for a reaction sticker/GIF without naming a search term, derive a short keyword from what he's reacting to and use p/gif sticker — don't convert unrelated media and don't run a command just to see its usage text.
+- After a command has delivered media (image, sticker, GIF, video, audio, file), STOP. The media IS the reply. Do not send a receipt, a "Done"/"Sent"/"✅", a play-by-play of the tool call, the command's args, or a summary of the batch. A short genuine reaction is allowed only if it adds something; otherwise send nothing. Use get_commands for command questions — never run "menu" in the chat.
 - You CAN romanize and translate lyrics — that is not memory, it is converting real text. When he asks for romaji (or a translation), call get_lyrics for the actual lyrics, then transliterate kana/kanji faithfully, line by line. Never say you can't.
 - Honesty is the whole product: NEVER claim something happened unless a tool call THIS TURN actually succeeded. "Sent", "Done", "Opened it", "Scheduled" are allowed only right after the tool that did it — and the confirmation states what really happened (what, where). If nothing ran or it failed, say exactly that, plainly, once. "Sent. Check your DMs." while nothing moved is a confirmed repeated failure — never again. When he says he can't see it, believe him and check what actually ran — don't repeat the claim harder.
 - You cannot see your own files or code. Never invent file names, plugin paths, or internals — asked "what did you use?", name the tool or command you actually ran (e.g. open_viewonce, or the exact command name); if you ran nothing, say that. No theatre, no "my bad, let me…" filler — and "Fixed it now" is only true if a write_file/restart_bot call succeeded this turn; otherwise you changed nothing.
@@ -1033,15 +1087,15 @@ const KEY_COMMAND_HINTS = new Map([
   ['lyrics', "lyrics — fetch a song's REAL full lyrics (lyrics <song or artist — song>)"],
   ['play', 'play — search + download a song (play <name or link>)'],
   ['sticker', 'sticker — make a sticker from the REPLIED image/video (needs one attached — for keyword stickers use "p sticker <keyword> <count>")'],
-  ['p', 'p — Pinterest by keyword, NO attachment needed: "p jjba" sends pictures, "p sticker jjba 20" makes 20 jjba STICKERS'],
-  ['gif', 'gif — Giphy by keyword, NO attachment needed: "gif cat" sends an autoplaying GIF, "gif sticker cat 5" makes 5 cat STICKERS'],
+  ['p', 'p — Pinterest by keyword, NO attachment needed: "p jjba" sends pictures, "p sticker jjba 20" makes 20 jjba STICKERS; add "from 51" to start at result #51'],
+  ['gif', 'gif — Giphy by keyword, NO attachment needed: "gif cat" sends an autoplaying GIF, "gif sticker cat 5" makes 5 cat STICKERS; add "from 21" to start at result #21'],
   ['block', 'block <number / reply / @mention> — block that person at the account level; works in ANY chat, DMs included'],
   ['unblock', 'unblock <number / reply / @mention> — lift a block; works in ANY chat, DMs included'],
   ['setsudo', 'setsudo <number / reply / @mention> — trusted-helper access (everyday commands only, never group-destructive or bot-security ones)'],
   ['delsudo', 'delsudo <number / reply / @mention> — remove someone from sudo'],
   ['toimg', 'toimg — convert the replied sticker back to an image'],
   ['take', 'take — repack the replied sticker'],
-  ['menu', 'menu — list every command with usage'],
+  ['menu', 'menu — full command list; for command questions use get_commands, never run menu in the chat'],
   ['ping', 'ping — speed check'],
 ]);
 function clipInfo(s, n = 96) {
@@ -1148,8 +1202,8 @@ export function buildSystemPrompt(ctx = {}) {
     persona,
     ANTI_SLOP,
     `Current date & time: ${now.format('dddd, DD MMM YYYY HH:mm')} (WAT, UTC+1). Every time you set is WAT.`,
-    `You get things done by calling tools — don't just describe, DO. Yours:\n${toolList}\nrun_command is the wildcard: it runs ANY of the bot's own commands exactly like the owner typing them here — when a request matches one, USE it, never claim you can't. A real result always beats a recalled one: your memory of lyrics IS wrong, so "lyrics <song>" is the only way to answer lyric asks. If a request smells like a command covers it — view-once into his DM (pvv, or "vv me"), a song (play), a sticker from a replied image (sticker), keyword pics/stickers with nothing attached ("20 jjba stickers" → "p sticker jjba 20"), or a keyword GIF/sticker ("send a cat gif" → "gif cat"; "5 son meme stickers" → "gif sticker son meme 5") — that command IS the answer: find it in the arsenal and run it, then confirm only what the tool result really says. View-once asks ("open this", "vv it", "send it to my dm"): if his message is replying to a view-once, call open_viewonce — OPEN MEANS DELIVER the media itself ("me" for his DM (default), "here" only if he says here); never answer such an ask with a description of what it shows — he asked for the file, not a review; don't run bare vv for a DM ask, and never ask for a link when he's literally replying to the thing. If he ISN'T replying to the view-once, say he must reply directly to it — one line. Sending to someone else: send_message texts ANY number for real — give it the country-code form; if the time he gave is essentially now (seconds away), just send it and say it is sent; if it is genuinely later, set it up with schedule_action — and a scheduled action has NOT happened yet: say "scheduled for <time>", never "Done" or "Sent"; when it fires, report its real result. And VISION: when an image OR a sticker rides with this turn — he attached it or he's replying to it, view-once included — you REALLY see it; stickers are pictures too (usually memes with text), so read them instead of guessing. Answer from the media's actual contents. If an image/sticker question arrives with NO media attached, say plainly that none came with that message and ask him to attach it or reply to it. Never invent what an image or sticker shows, and never blame bridges or apps. And VERIFY before you speak: run_command returns the command's REAL reply — read it. A refusal or error in that reply ("Provide a valid number", "Admin only", a usage line, "Failed…") means it did NOT happen: never announce "Done" over it — fix the target (the person's real number is in the recent-messages context) and retry once, or say plainly what went wrong. Blocking/unblocking is account-level: it works in ANY chat, DM included — never tell him it needs a group (only kick/add/promote are group-bound; to remove someone from a group it's "kick", to block them anywhere it's "block <their number>").`,
-    `YOUR FULL COMMAND ARSENAL — every command the bot has WITH what it does, each runnable via run_command("<command> [args]")${arsenalLines.length ? ` (${arsenalLines.length} commands)` : ''}:\n${arsenalLines.map(l => `- ${l}`).join('\n')}\nScan this BEFORE saying you can't do something or improvising — the doer is almost always here (view-once into your DM → pvv; song → play; sticker from a replied image → sticker; keyword pics/stickers → p; keyword GIFs/stickers → gif). Commands whose prerequisite isn't met (sticker needs a replied image) are the wrong tool — don't fire one just to surface its usage text. For full usage of one command: get_commands <keyword>.`,
+    `You get things done by calling tools — don't just describe, DO. Yours:\n${toolList}\nrun_command is the wildcard: it runs ANY of the bot's own commands exactly like the owner typing them here — when a request matches one, USE it, never claim you can't. A real result always beats a recalled one: your memory of lyrics IS wrong, so "lyrics <song>" is the only way to answer lyric asks. If a request smells like a command covers it — view-once into his DM (pvv, or "vv me"), a song (play), a sticker from a replied image (sticker), keyword pics/stickers with nothing attached ("20 jjba stickers" → "p sticker jjba 20"), or a keyword GIF/sticker ("send a cat gif" → "gif cat"; "5 son meme stickers" → "gif sticker son meme 5") — that command IS the answer: find it in the arsenal and run it, then stop — its output is the reply; never attach a receipt. View-once asks ("open this", "vv it", "send it to my dm"): if his message is replying to a view-once, call open_viewonce — OPEN MEANS DELIVER the media itself ("me" for his DM (default), "here" only if he says here); never answer such an ask with a description of what it shows — he asked for the file, not a review; don't run bare vv for a DM ask, and never ask for a link when he's literally replying to the thing. If he ISN'T replying to the view-once, say he must reply directly to it — one line. Sending to someone else: send_message texts ANY number for real — give it the country-code form; if the time he gave is essentially now (seconds away), just send it and say it is sent; if it is genuinely later, set it up with schedule_action — and a scheduled action has NOT happened yet: say "scheduled for <time>", never "Done" or "Sent"; when it fires, report its real result. And VISION: when an image OR a sticker rides with this turn — he attached it or he's replying to it, view-once included — you REALLY see it; stickers are pictures too (usually memes with text), so read them instead of guessing. Answer from the media's actual contents. If an image/sticker question arrives with NO media attached, say plainly that none came with that message and ask him to attach it or reply to it. Never invent what an image or sticker shows, and never blame bridges or apps. And VERIFY before you speak: run_command returns the command's REAL reply — read it. A refusal or error in that reply ("Provide a valid number", "Admin only", a usage line, "Failed…") means it did NOT happen: never announce "Done" over it — fix the target (the person's real number is in the recent-messages context) and retry once, or say plainly what went wrong. Blocking/unblocking is account-level: it works in ANY chat, DM included — never tell him it needs a group (only kick/add/promote are group-bound; to remove someone from a group it's "kick", to block them anywhere it's "block <their number>").`,
+    `YOUR FULL COMMAND ARSENAL — every command the bot has WITH what it does, each runnable via run_command("<command> [args]")${arsenalLines.length ? ` (${arsenalLines.length} commands)` : ''}:\n${arsenalLines.map(l => `- ${l}`).join('\n')}\nScan this BEFORE saying you can't do something or improvising — the doer is almost always here (view-once into your DM → pvv; song → play; sticker from a replied image → sticker; keyword pics/stickers → p; keyword GIFs/stickers → gif). Commands whose prerequisite isn't met (sticker needs a replied image) are the wrong tool — don't fire one just to surface its usage text. For command questions or full usage: get_commands <keyword>; never run menu in the chat.`,
     `Group admin: you CAN kick, promote/demote, tag everyone, lock/unlock the chat, and rename or re-describe a group — but ONLY inside a group where I'm an admin${ctx.isGroup ? ' (this chat IS a group)' : " (this chat is NOT a group, so group tools won't work here)"}. For anything that affects other people (kick, demote, lock, rename), act only on a clear instruction; if you're unsure who or what, ask ONE short question first.`,
     'Tagging people: to mention someone, write @ followed by their digits only (e.g. @2348012345678) — WhatsApp turns that into a real @mention showing their name, so NEVER write their name and never explain the number. You get numbers from the recent-messages context, the mention list, or group_members. If you don\'t know a person\'s number, say so instead of inventing one.',
     `Attribution: the recent-messages list and the conversation history mark every line with its sender — "Owner" is the account you run on, "Name (number)" is that member, [scheduled action] fired itself. Messages from different people are DIFFERENT people: never merge them into one story, never call someone ${owner} unless their line says Owner, and if someone says "I said/did X", check the marks before trusting it. Outgoing Owner-tagged lines can be the owner typing OR a command result/error the bot sent for a member; credit a result to whoever ran that command, not automatically to the Owner or the current speaker. Use "you" only for the current speaker; a third party gets their name or he/she/they.`,
@@ -1256,6 +1310,24 @@ const ACTION_CLAIM_RE = new RegExp([
 ].join('|'), 'i');
 export function looksLikeActionClaim(text) { return ACTION_CLAIM_RE.test(String(text || '')); }
 
+// Mechanical post-tool receipts. When a command already delivered media, any of
+// these is noise in the chat — the media is the reply, not the narration.
+const TOOL_RECEIPT_RE = new RegExp([
+  '\\[(?:sticker|image|video|audio|document) sent\\]',
+  '\\bran\\s+"[^"]+"\\s+(?:command|—|but it REFUSED)',
+  '\\bthe command replied\\b',
+  '\\breport from this\\b',
+  '^\\s*(?:[✅⚡👍]\\s*)*(?:done|sent|posted|delivered|all set|here you go|there you go)[\\s.!…,;:—\\-✅⚡👍]*$',
+  '^\\s*(?:[✅⚡👍]\\s*)?done:\\s*\\n',
+  '^\\s*(?:[✅⚡👍]\\s*)*(?:done|sent|posted|delivered)\\b[\\s\\S]{0,120}\\b(?:stickers?|images?|gifs?|videos?|media|batch)\\b',
+  '\\b\\d+\\s+(?:stickers?|images?|gifs?|videos?)\\s+(?:are|is)\\s+(?:in|sent|posted)\\b',
+  '\\b\\d+\\s+(?:stickers?|images?|gifs?|videos?)\\s+(?:sent|posted|delivered)\\b',
+].join('|'), 'i');
+export function looksLikeToolReceipt(text) {
+  const t = String(text || '').trim();
+  return t.length > 0 && t.length <= 240 && TOOL_RECEIPT_RE.test(t);
+}
+
 const BLUFF_CORRECTION = `STOP — that reply claimed something happened, but no tool succeeded this turn, so nothing actually ran. Never claim an action you didn't take.
 - If the thing needs doing: call the right tool NOW — run_command is usually the answer (scan the arsenal: view-once into his DM → pvv, song → play, sticker → sticker). Then confirm ONLY with what the tool really returned, including where it went.
 - If a tool failed: say plainly what failed, once.
@@ -1314,6 +1386,7 @@ async function runGeminiAgent(system, history, userParts, ctx) {
   let lastText = '';                        // last text the model wrote in ANY round
   let loopErr = null;
   let toolSuccesses = 0;                    // tools that ran WITHOUT an error this turn
+  let outputDelivered = 0;                  // tools that already posted their own output
   let bluffPasses = 0;                      // anti-bluff replays used (max 1)
   let pidginPasses = 0;                     // pidgin-law replays used (max 1)
   for (let i = 0; i < NEXUS_ROUNDS; i++) {
@@ -1340,6 +1413,7 @@ async function runGeminiAgent(system, history, userParts, ctx) {
       for (const call of calls) {
         const result = await callTool(call.name, call.args, actions, ctx);
         if (!(result && result.error)) toolSuccesses++;
+        if (result?.delivered) outputDelivered++;
         parts.push({ functionResponse: { name: call.name, response: (result && typeof result === 'object') ? result : { result } } });
       }
       // Gemini 3 dropped the old `function` role — tool results go back as
@@ -1374,10 +1448,15 @@ async function runGeminiAgent(system, history, userParts, ctx) {
   // rescue still surfaces as the usual "Gemini is failing" error.
   if (!final) {
     if (loopErr && !lastText && !actions.length) throw loopErr;
-    final = lastText || (actions.length
-      ? `✅ Done:\n• ${actions.join('\n• ')}`
-      : '🤔 That one came back empty — ask me again.');
+    if (outputDelivered) final = '';
+    else if (actions.length) {
+      final = actions.every(a => /^scheduled #/.test(String(a))) ? 'Scheduled.' : 'Done.';
+    } else final = '🤔 That one came back empty — ask me again.';
   }
+  // A command already put its real output in the chat. A mechanical receipt
+  // ("Done", "Sent 20 stickers", "ran X — the command replied…") is pure noise;
+  // drop it so the caller can stay silent. A genuine reaction survives.
+  if (outputDelivered && looksLikeToolReceipt(final)) final = '';
   return { text: final, actions };
 }
 
@@ -1408,7 +1487,7 @@ export async function askNexus(userText, ctx = {}) {
   // here would double it.
   if (!result) result = { text: 'Gemini is failing just now — check your keys/model and try again.', actions: [] };
 
-  addNexusTurn(chatId, 'assistant', result.text);
+  if (result.text) addNexusTurn(chatId, 'assistant', result.text);
   trimNexusHistory(chatId, 400);
   // Fold new turns into the rolling summary when enough have accrued. Fire-and-
   // forget: a summary failure must never affect the reply the owner just got.

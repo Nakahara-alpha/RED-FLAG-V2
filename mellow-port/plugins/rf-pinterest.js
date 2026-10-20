@@ -14,8 +14,10 @@
 // reported — no silent "done".
 //
 // Usage:
-//   .p <query> [count]          → send up to `count` images   (default 5,  max 30)
-//   .p sticker <query> [count]  → send up to `count` stickers (default 10, max 50)
+//   .p <query> [count] [from <start>]          → send up to `count` images   (default 5,  max 30)
+//   .p sticker <query> [count] [from <start>]  → send up to `count` stickers (default 10, max 50)
+// `from` is 1-based: "from 51" starts at the 51st ranked result, so a second
+// request can move past the first 50 instead of re-sending the same batch.
 //
 // Sticker name/author come from STICKER_PACKNAME exactly like the stock .s
 // command (pack,author — missing author falls back to the stock default), so
@@ -163,20 +165,28 @@ export function scoreSearchItem(item, query) {
   return score;
 }
 
-export async function pinterestSearchUrls(query, want, seed = []) {
+export const PINTEREST_MAX_POOL = 500; // 20 search pages; enough for 10 sticker batches
+
+export async function pinterestSearchUrls(query, want, seed = [], from = 1) {
   const urls = [...seed];
-  if (want <= urls.length) return urls.slice(0, want);
+  const start = Math.max(0, (Number(from) || 1) - 1);
+  const need = Math.max(1, Number(want) || 1);
+  // Need enough ranked results to reach the requested start point AND return
+  // `want` items after it. The seed (official API) still occupies the front.
+  const needed = start + need;
+  if (urls.length >= needed) return urls.slice(start, start + need);
   const seen = new Set(urls.map((u) => String(u).split("?")[0]));
   const candidates = [];
   const seenBookmarks = new Set();
   let bookmark = "";
   // Always look at ~2 pages for small asks so a high-signal pin on page 2 can
-  // outrank a page-1 ad/off-topic pin. Large sticker asks still stop once the
-  // pool is full.
-  const collectTarget = Math.min(Math.max(want - urls.length, 50), 250);
+  // outrank a page-1 ad/off-topic pin. Deep `from` requests grow the pool up to
+  // a hard 500-result cap instead of silently re-sending the first batch.
+  const collectTarget = Math.min(Math.max(needed - urls.length, 50), PINTEREST_MAX_POOL);
+  const maxPages = Math.min(20, Math.ceil(collectTarget / 25) + 1);
   const source = `/search/pins/?q=${encodeURIComponent(query)}`;
   const api = `https://www.pinterest.com/resource/BaseSearchResource/get/?source_url=${encodeURIComponent(source)}&data=`;
-  for (let page = 0; page < 8 && candidates.length < collectTarget; page++) {
+  for (let page = 0; page < maxPages && candidates.length < collectTarget; page++) {
     const data = {
       options: {
         query,
@@ -218,7 +228,8 @@ export async function pinterestSearchUrls(query, want, seed = []) {
     bookmark = next;
   }
   candidates.sort((a, b) => b.score - a.score || a.order - b.order);
-  return [...urls, ...candidates.map((c) => c.img)].slice(0, want);
+  const ranked = [...urls, ...candidates.map((c) => c.img)];
+  return ranked.slice(start, start + need);
 }
 
 async function pinterestApiUrls(query, want) {
@@ -355,7 +366,7 @@ export default {
   aliases: ["pinterest", "pint"],
   description: "Pinterest images & stickers by keyword (.p jjba / .p sticker jjba 50)",
   category: "Media",
-  usage: ".p <query> [count]  |  .p sticker <query> [count]  (max 30 images / 50 stickers; wallpapers skipped, no cropping)",
+  usage: ".p <query> [count] [from <start>]  |  .p sticker <query> [count] [from <start>]  (max 30 images / 50 stickers; wallpapers skipped, no cropping)",
   // Owner/sudo only for now: a 50-sticker flood open to a whole group is a
   // fast way to get the number rate-limited. Flip this one line to open it.
   ownerOnly: true,
@@ -374,6 +385,26 @@ export default {
       stickerMode = true;
       rest = rest.slice(1);
     }
+    // Optional "from <n>" start point (1-based) — must come after the query.
+    let from = 1;
+    let badFrom = false;
+    if (rest.length >= 2 && rest[rest.length - 2].toLowerCase() === "from") {
+      if (/^\d{1,4}$/.test(rest[rest.length - 1])) {
+        from = Math.max(1, parseInt(rest[rest.length - 1], 10) || 1);
+        rest.splice(-2, 2);
+      } else {
+        badFrom = true;
+      }
+    } else if ((rest[rest.length - 1] || "").toLowerCase() === "from") {
+      badFrom = true;
+    }
+    if (badFrom) {
+      return sock.sendMessage(
+        chatID,
+        { text: `"from" needs a result number, e.g. .p sticker jjba 20 from 51` },
+        { quoted: msg },
+      );
+    }
     let count = null;
     if (rest.length > 1 && /^\d{1,3}$/.test(rest[rest.length - 1])) {
       count = parseInt(rest.pop(), 10);
@@ -385,9 +416,17 @@ export default {
         {
           text:
             "Usage:\n" +
-            "• .p <query> [count] — Pinterest images\n" +
-            "• .p sticker <query> [count] — stickers; wallpapers/posters skipped (max 50)",
+            "• .p <query> [count] [from <start>] — Pinterest images\n" +
+            "• .p sticker <query> [count] [from <start>] — stickers; wallpapers/posters skipped (max 50)\n" +
+            "Example: .p sticker jjba 20 from 51",
         },
+        { quoted: msg },
+      );
+    }
+    if (from > PINTEREST_MAX_POOL) {
+      return sock.sendMessage(
+        chatID,
+        { text: `Pinterest search paging stops at #${PINTEREST_MAX_POOL}.` },
         { quoted: msg },
       );
     }
@@ -401,29 +440,46 @@ export default {
     // asked-for count instead of coming up short.
     // Sticker mode is far hungrier: ratio-rejected posters/wallpapers consume a
     // candidate without producing a sticker, so ask for ~6x the count + slack.
-    const sourceWanted = stickerMode
-      ? Math.min(want * 6 + 20, 240)
+    // `from` shifts the whole window; it never increases what gets SENT.
+    const offset = from - 1;
+    const overfetch = stickerMode
+      ? Math.min(want * 6 + 20, 320)
       : Math.min(want + Math.ceil(want / 4) + 4, 80);
     let urls = [];
-    try {
-      const api = await pinterestApiUrls(query, sourceWanted);
-      if (api) urls = api;
-    } catch (err) {
-      console.error("pinterest api:", err?.message || err);
-    }
-    // Pinterest's own web search is the keyless, zero-config source — and the
-    // only one with Pinterest's actual ranking. Use it to fill the pool even
-    // when the official API returned a page; Bing is the last resort.
-    if (urls.length < sourceWanted) {
+    // The official API has no offset cursor. For a deep start, go straight to
+    // Pinterest's keyless web search, which pages by bookmark; otherwise a
+    // "from 51" ask would quietly resend page 1. On from 1, keep the official
+    // page as the seed and let the web search fill the pool.
+    if (from > 1) {
       try {
-        urls = await pinterestSearchUrls(query, sourceWanted, urls);
+        urls = await pinterestSearchUrls(query, overfetch, [], from);
       } catch (err) {
         console.error("pinterest web search:", err?.message || err);
+      }
+    } else {
+      try {
+        const api = await pinterestApiUrls(query, overfetch);
+        if (api) urls = api;
+      } catch (err) {
+        console.error("pinterest api:", err?.message || err);
+      }
+      // Pinterest's own web search is the keyless, zero-config source — and the
+      // only one with Pinterest's actual ranking. Use it to fill the pool even
+      // when the official API returned a page; Bing is the last resort.
+      if (urls.length < overfetch) {
+        try {
+          urls = await pinterestSearchUrls(query, overfetch, urls, 1);
+        } catch (err) {
+          console.error("pinterest web search:", err?.message || err);
+        }
       }
     }
     if (!urls.length) {
       try {
-        urls = await bingUrls(query, sourceWanted);
+        // Bing has no real offset cursor; fetch through the window and slice.
+        const bingWant = Math.min(offset + overfetch, 350);
+        const all = await bingUrls(query, bingWant);
+        urls = all.slice(offset, offset + overfetch);
       } catch (err) {
         console.error("pinterest bing:", err?.message || err);
       }
@@ -431,7 +487,12 @@ export default {
     if (!urls.length) {
       return sock.sendMessage(
         chatID,
-        { text: `No results for *${query}* right now — nothing came back.` },
+        {
+          text:
+            from > 1
+              ? `No Pinterest results from #${from} for *${query}* — that search has no more.`
+              : `No results for *${query}* right now — nothing came back.`,
+        },
         { quoted: msg },
       );
     }
@@ -512,13 +573,14 @@ export default {
       if (idx < urls.length && sent < want) await sleep(BATCH_GAP_MS);
     }
 
+    const fromLabel = from > 1 ? ` from #${from}` : "";
     if (sent === 0) {
       return sock.sendMessage(
         chatID,
         {
           text: skipped
-            ? `All ${urls.length} pins for *${query}* were wallpapers/posters — nothing sticker-shaped. Try a different search.`
-            : `Found ${urls.length} pins for *${query}* but couldn't ${
+            ? `All ${urls.length} pins${fromLabel} for *${query}* were wallpapers/posters — nothing sticker-shaped. Try a different search or a later start.`
+            : `Found ${urls.length} pins${fromLabel} for *${query}* but couldn't ${
                 stickerMode ? "build or send any stickers" : "send the images"
               } this time.`,
         },
@@ -528,9 +590,9 @@ export default {
     if (sent < want) {
       const text =
         !failed && skipped
-          ? `Only ${sent} sticker-shaped image${sent === 1 ? "" : "s"} for *${query}* — ${skipped} wallpaper${skipped === 1 ? "" : "s"} skipped.`
+          ? `Only ${sent} sticker-shaped image${sent === 1 ? "" : "s"}${fromLabel} for *${query}* — ${skipped} wallpaper${skipped === 1 ? "" : "s"} skipped.`
           : !failed && idx >= urls.length
-            ? `Only ${sent} ${stickerMode ? "stickers" : "images"} available for *${query}*.`
+            ? `Only ${sent} ${stickerMode ? "stickers" : "images"} available${fromLabel} for *${query}*.`
             : `Done — ${sent} sent, ${failed} failed.`;
       await sock.sendMessage(chatID, { text });
     }

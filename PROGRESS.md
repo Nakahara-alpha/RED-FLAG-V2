@@ -686,3 +686,43 @@ the lyrics command sent TWO messages, antidelete still dead).**
   checks), vis 19/19, sm 11/11, ov 7/7, vv 6/6, ad-test all scenarios. Zip
   rebuilt: 123,830 B (35 entries, 25 product files — adds plugins/rf-giphy.js
   and rf/commands/menu.js; markers verified).
+
+- Round 10.3 (Oct 20, owner: ".p/.gif should move past the first 50 instead of
+  repeating the same batch"; "the message it sends after using tools is
+  disgusting"; "it calls the wrong tool first"; diagnostic questions must not
+  resend the batch; "stop spamming .menu"; persona felt scripted):
+  (1) FROM PAGING, 1-BASED, BOTH SOURCES: `.p` and `.gif` accept `from <n>` after
+  the query/count (.p sticker jjba 20 from 51, .gif sticker cat 5 from 21,
+  .gif cat 10 from 11). Only the requested count is sent; the start point changes
+  the batch. Pinterest deep starts now bypass the official API (it has no offset
+  cursor and would silently resend page 1) and page Pinterest's own ranked web
+  search by bookmark; hard stop #500. Giphy now uses the public web-client key
+  embedded in Giphy's own JS for real API offset paging (GIF + sticker corpora,
+  stop #5000), with the server-rendered search page only as page-1 fallback.
+  Bad/missing/out-of-range `from` values get honest usage/limit lines. Live
+  checks: Pinterest page 1/2/deep-51 disjoint; Giphy offset 0/25 disjoint for both
+  GIFs and stickers; dry-runs `.p jjba 1 from 51`, `.gif cat 1 from 26`,
+  `.gif sticker cat 1 from 26` each send exactly 1.
+  (2) NEXUS TOOL FOOTGUNS CLOSED: run_command preflights bare sticker/s/toimg/
+  take and rejects them privately when there is no direct or quoted media, so a
+  wrong tool never posts its usage text into the chat; the model gets a private
+  error and can use p/gif sticker instead. menu/help are blocked from chat and
+  route to get_commands. A 10-minute per-chat recent-media guard treats "why is
+  this batch off?" as diagnosis, not a do-over: it refuses to re-run/resend
+  unless the speaker explicitly asks to resend or wants more.
+  (3) NO MECHANICAL RECEIPTS: run_command now returns a concise structured result
+  ("sent 20 stickers", delivered flag) instead of `ran "..." - the command
+  replied: ...`. runGeminiAgent drops "Done"/"Sent N stickers"/tool-recap text
+  after a command delivered output, the no-text fallback is silent rather than a
+  bullet receipt, handleNexus skips the final lightning reply when the answer is
+  empty, and empty assistant turns are not written into history.
+  (4) PERSONA: removed the canned sample dialogue and the example-heavy no-arg
+  introduction; replaced with voice calibration principles and a clean intro.
+  The "first instinct" rule now applies to ACTION requests, with explicit
+  diagnose-don't-redo and media-is-the-reply laws.
+  Rig: pinterest 56/56, giphy 64/64, nx-prompt all green (incl. from hints,
+  no-receipt, diagnosis, preflight, menu guard, no sample dialogue), run-command
+  11/11, vis 19/19, sm 11/11, ov 7/7, vv 6/6, ad-test scenarios. Syntax checks
+  pass. Zip rebuilt: 126,274 B (34 entries, 25 product files; markers verified).
+  NOT YET DEPLOYED - upload mellow-port/nexus-powerpack.zip through the panel,
+  extract into /home/container/mellow-md/, restart, then live-verify.

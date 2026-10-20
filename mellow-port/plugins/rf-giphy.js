@@ -1,20 +1,24 @@
 // RED FLAG — Giphy (.gif): keyword GIFs and WhatsApp stickers.
 //
-// Keyless, just like .p: Giphy's public search page is server-rendered with the
-// real result links. No API key, app registration, or login. We read the ordered
-// /gifs/<slug-ID> (or /stickers/<slug-ID>) links, then use the stable
+// No setup: Giphy's public web client key is embedded in giphy.com's own JS, so
+// the owner never supplies a key. We use its search API for real offset paging,
+// then fall back to the server-rendered search page if the key stops working.
+// The API returns the same ordered /gifs/<slug-ID> (or /stickers/<slug-ID>)
+// results, and we still use the stable
 // https://media.giphy.com/media/<id>/giphy.{mp4,webp,gif} CDN URLs.
 //
-// Sources:
-//   1. GIFs:    https://giphy.com/search/<query>
-//   2. Stickers https://giphy.com/search/<query>-stickers
+// Sources, in order:
+//   1. api.giphy.com /v1/{gifs,stickers}/search (offset paging, 5000 deep)
+//   2. https://giphy.com/search/<query> (HTML fallback, first 25 only)
 // If Giphy's sticker corpus has nothing that actually matches the query (common
 // for meme phrases like "son meme"), we fall back to the GIF results and make
 // stickers from those — still real Giphy media, just the GIF edition.
 //
 // Delivery:
-//   .gif <query> [count]          → autoplaying MP4 with gifPlayback (default 1, max 10)
-//   .gif sticker <query> [count]  → WhatsApp stickers (default 1, max 20)
+//   .gif <query> [count] [from <start>]          → autoplaying MP4 with gifPlayback (default 1, max 10)
+//   .gif sticker <query> [count] [from <start>]  → WhatsApp stickers (default 1, max 20)
+// `from` is 1-based: "from 21" starts at the 21st ranked result, so a second
+// request can move past the first 20 instead of re-sending the same batch.
 //
 // Honest behavior: every download/conversion/send is checked. We backfill from
 // the rest of the result list until the asked-for count is met. If the pool runs
@@ -40,6 +44,9 @@ const STICKER_CAP = 20;
 const DOWNLOAD_CAP = 12 * 1024 * 1024; // any larger and WhatsApp delivery gets flaky
 const STICKER_ANIM_CAP = 500 * 1024; // WhatsApp animated sticker limit
 const STICKER_STATIC_CAP = 100 * 1024; // WhatsApp static sticker limit
+const GIPHY_MAX_FROM = 5000; // API pagination caps at 5000 results
+// Public key shipped in giphy.com's own web bundle — no registration/config for us.
+export const GIPHY_PUBLIC_KEY = "Gc7131jiJuvI7IdN0HZ1D7nh0ow5BU6g";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // ---------------------------------------------------------------------------
@@ -165,7 +172,66 @@ export function looksLikeWebp(buf) {
 // Search + download
 // ---------------------------------------------------------------------------
 
-export async function giphySearch(query, stickerMode = false, limit = 25) {
+export function giphyApiUrl(query, stickerMode = false, limit = 25, offset = 0) {
+  const q = String(query || "").trim();
+  if (!q) return null;
+  const type = stickerMode ? "stickers" : "gifs";
+  const u = new URL(`https://api.giphy.com/v1/${type}/search`);
+  u.searchParams.set("api_key", GIPHY_PUBLIC_KEY);
+  u.searchParams.set("q", q);
+  u.searchParams.set("limit", String(Math.min(Math.max(Number(limit) || 25, 1), 100)));
+  u.searchParams.set("offset", String(Math.min(Math.max(Number(offset) || 0, 0), GIPHY_MAX_FROM - 1)));
+  u.searchParams.set("rating", "pg-13");
+  u.searchParams.set("lang", "en");
+  return u.toString();
+}
+
+export function parseGiphyApi(json, kind = "gifs", limit = 100) {
+  const type = kind === "stickers" ? "stickers" : "gifs";
+  const rows = Array.isArray(json?.data) ? json.data : [];
+  const out = [];
+  const seen = new Set();
+  for (const x of rows) {
+    const id = String(x?.id || "");
+    if (!/^[A-Za-z0-9]+$/.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    const slug = String(x?.slug || id);
+    out.push({
+      id,
+      slug,
+      kind: type,
+      title: String(x?.title || giphyTitleFromSlug(slug, id)),
+      url: String(x?.url || `https://giphy.com/${type}/${slug}`),
+    });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+export async function giphySearch(query, stickerMode = false, limit = 25, offset = 0) {
+  const want = Math.min(Math.max(Number(limit) || 25, 1), 100);
+  const start = Math.min(Math.max(Number(offset) || 0, 0), GIPHY_MAX_FROM - 1);
+  const kind = stickerMode ? "stickers" : "gifs";
+  const apiUrl = giphyApiUrl(query, stickerMode, want, start);
+  if (!apiUrl) throw new Error("empty query");
+  let apiErr = null;
+  try {
+    const res = await fetch(apiUrl, {
+      headers: {
+        "User-Agent": UA,
+        Accept: "application/json",
+        "Accept-Language": "en-US,en;q=0.9",
+        Referer: "https://giphy.com/",
+      },
+    });
+    if (res.ok) return parseGiphyApi(await res.json(), kind, want);
+    apiErr = new Error(`search HTTP ${res.status}`);
+  } catch (err) {
+    apiErr = err;
+  }
+  // The HTML page only exposes the first 25. Never serve page 1 as if it were
+  // page N — a deep request must fail honestly instead of repeating the batch.
+  if (start > 0) throw apiErr || new Error("paged search unavailable");
   const url = buildGiphySearchUrl(query, stickerMode);
   if (!url) throw new Error("empty query");
   const res = await fetch(url, {
@@ -178,7 +244,7 @@ export async function giphySearch(query, stickerMode = false, limit = 25) {
   });
   if (!res.ok) throw new Error(`search HTTP ${res.status}`);
   const html = await res.text();
-  return parseGiphyHtml(html, stickerMode ? "stickers" : "gifs", limit);
+  return parseGiphyHtml(html, kind, want);
 }
 
 async function fetchBuffer(url, cap = DOWNLOAD_CAP) {
@@ -363,7 +429,7 @@ export default {
   aliases: ["giphy"],
   description: "Giphy GIFs & stickers by keyword (.gif cat / .gif sticker cat 5)",
   category: "Media",
-  usage: ".gif <query> [count]  |  .gif sticker <query> [count]  (max 10 GIFs / 20 stickers)",
+  usage: ".gif <query> [count] [from <start>]  |  .gif sticker <query> [count] [from <start>]  (max 10 GIFs / 20 stickers)",
   // Same reason as .p: a 20-sticker/10-GIF flood shouldn't be open to the whole
   // group, and run_command re-enters with fromMe: true — enforce locally.
   ownerOnly: true,
@@ -379,6 +445,26 @@ export default {
       stickerMode = true;
       rest = rest.slice(1);
     }
+    // Optional "from <n>" start point (1-based) — must come after the query.
+    let from = 1;
+    let badFrom = false;
+    if (rest.length >= 2 && rest[rest.length - 2].toLowerCase() === "from") {
+      if (/^\d{1,4}$/.test(rest[rest.length - 1])) {
+        from = Math.max(1, parseInt(rest[rest.length - 1], 10) || 1);
+        rest.splice(-2, 2);
+      } else {
+        badFrom = true;
+      }
+    } else if ((rest[rest.length - 1] || "").toLowerCase() === "from") {
+      badFrom = true;
+    }
+    if (badFrom) {
+      return sock.sendMessage(
+        chatID,
+        { text: `"from" needs a result number, e.g. .gif sticker cat 20 from 21` },
+        { quoted: msg },
+      );
+    }
     let count = null;
     if (rest.length > 1 && /^\d{1,3}$/.test(rest[rest.length - 1])) {
       count = parseInt(rest.pop(), 10);
@@ -390,46 +476,78 @@ export default {
         {
           text:
             "Usage:\n" +
-            "• .gif <query> [count] — autoplaying Giphy GIFs (max 10)\n" +
-            "• .gif sticker <query> [count] — WhatsApp stickers (max 20)",
+            "• .gif <query> [count] [from <start>] — autoplaying Giphy GIFs (max 10)\n" +
+            "• .gif sticker <query> [count] [from <start>] — WhatsApp stickers (max 20)\n" +
+            "Example: .gif sticker cat 20 from 21",
         },
+        { quoted: msg },
+      );
+    }
+    if (from > GIPHY_MAX_FROM) {
+      return sock.sendMessage(
+        chatID,
+        { text: `Giphy search paging stops at #${GIPHY_MAX_FROM}.` },
         { quoted: msg },
       );
     }
     const want = stickerMode
       ? Math.min(Math.max(count || STICKER_DEFAULT, 1), STICKER_CAP)
       : Math.min(Math.max(count || GIF_DEFAULT, 1), GIF_CAP);
+    const start = from - 1;
+    // Fetch extra so download/conversion failures can be backfilled without
+    // re-sending the previous batch. `from` itself never increases what is sent.
+    const searchLimit = stickerMode
+      ? Math.min(want * 2 + 10, 60)
+      : Math.min(want + 5, 30);
 
     let items = [];
     let usedGifFallback = false;
+    let searchError = null;
     try {
       if (stickerMode) {
         let stickerItems = [];
         try {
-          stickerItems = await giphySearch(query, true);
+          stickerItems = await giphySearch(query, true, searchLimit, start);
         } catch (err) {
           console.error("giphy sticker search:", err?.message || err);
         }
-        if (stickerItems.some((x) => scoreGiphyItem(x, query) > 0)) {
-          items = stickerItems.filter((x) => scoreGiphyItem(x, query) > 0);
+        const relevant = stickerItems.filter((x) => scoreGiphyItem(x, query) > 0);
+        if (relevant.length) {
+          items = relevant;
+          // If the sticker corpus only has a few real matches, top up from the
+          // GIF results at the same offset so the count is still honest.
+          if (items.length < want) {
+            try {
+              const gifItems = await giphySearch(query, false, searchLimit, start);
+              const seen = new Set(items.map((x) => x.id));
+              const extra = gifItems.filter((x) => !seen.has(x.id) && scoreGiphyItem(x, query) > 0);
+              if (extra.length) {
+                items = items.concat(extra);
+                usedGifFallback = true;
+              }
+            } catch (err) {
+              console.error("giphy gif top-up:", err?.message || err);
+            }
+          }
         } else {
-          const gifItems = await giphySearch(query, false);
+          const gifItems = await giphySearch(query, false, searchLimit, start);
           const picked = chooseGiphyItems(query, stickerItems, gifItems);
           items = picked.items;
           usedGifFallback = picked.fallback;
         }
       } else {
-        items = await giphySearch(query, false);
+        items = await giphySearch(query, false, searchLimit, start);
       }
     } catch (err) {
+      searchError = err;
       console.error("giphy search:", err?.message || err);
     }
     if (!items.length) {
-      return sock.sendMessage(
-        chatID,
-        { text: `No Giphy ${stickerMode ? "stickers" : "GIFs"} found for *${query}* right now.` },
-        { quoted: msg },
-      );
+      const where = from > 1 ? ` from #${from}` : "";
+      const text = searchError && from > 1
+        ? `Giphy's paged search isn't available right now — couldn't load results${where}. Try from 1.`
+        : `No Giphy ${stickerMode ? "stickers" : "GIFs"} found${where} for *${query}* right now.`;
+      return sock.sendMessage(chatID, { text }, { quoted: msg });
     }
 
     let pack = "";
@@ -490,11 +608,12 @@ export default {
       if (sent < want) await sleep(250);
     }
 
+    const fromLabel = from > 1 ? ` from #${from}` : "";
     if (sent === 0) {
       return sock.sendMessage(
         chatID,
         {
-          text: `Found ${items.length} Giphy ${stickerMode ? "stickers" : "GIFs"} for *${query}* but couldn't ${
+          text: `Found ${items.length} Giphy ${stickerMode ? "stickers" : "GIFs"}${fromLabel} for *${query}* but couldn't ${
             stickerMode ? "build or send any stickers" : "send the GIFs"
           } this time.`,
         },
@@ -504,8 +623,8 @@ export default {
     if (sent < want) {
       const text =
         usedGifFallback
-          ? `Giphy had no matching stickers for *${query}* — made ${sent} from its GIF results instead.`
-          : `Only ${sent} ${stickerMode ? "sticker" : "GIF"}${sent === 1 ? "" : "s"} available for *${query}*.`;
+          ? `Giphy had no matching stickers${fromLabel} for *${query}* — made ${sent} from its GIF results instead.`
+          : `Only ${sent} ${stickerMode ? "sticker" : "GIF"}${sent === 1 ? "" : "s"}${fromLabel} available for *${query}*.`;
       await sock.sendMessage(chatID, { text });
     }
   },
