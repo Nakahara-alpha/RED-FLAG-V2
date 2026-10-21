@@ -792,3 +792,32 @@ the lyrics command sent TWO messages, antidelete still dead).**
   (image + exact full text), "who's in my contacts?", "text Tunde ...", and an
   ambiguous contact name. If the contact list is empty, let WhatsApp finish its
   contact sync or reconnect the session, then ask again.
+
+- Round 10.6 (Oct 21, owner: "I have a contact saved as Rhema, but it messaged
+  someone in a GC I never chatted with, never saved; his moniker was Rhema"):
+  (1) SAVED-ONLY NAMES: Baileys' `name` is the owner's saved WhatsApp contact;
+  `notify` is the contact's own profile/push name (a group moniker). NEXUS now
+  searches and sends against `name` rows only. `list_contacts` returns saved
+  contacts and, when a query matches only a profile name, says it is NOT saved
+  instead of offering it as a recipient. A saved contact always beats a
+  same-named group profile.
+  (2) UNSAVED RECIPIENTS REFUSED: send_message refuses a name that only matches
+  a profile moniker, naming it in the error and sending nothing. Direct
+  @s.whatsapp.net / @lid JIDs are also rejected unless they belong to a saved
+  contact (group JIDs still work), so NEXUS cannot grab a group member's JID and
+  bypass the address book. The prompt now says: pass the NAME to
+  list_contacts/send_message, never resolve it from group members, mentions,
+  recent-chat monikers or a group JID.
+  (3) CAUSE/GUARD: the saved Rhema row was not in the bot's contact table (sync
+  incomplete, or an older store build erased the name on a partial update). The
+  existing COALESCE upsert prevents future erasure; a reconnect/restart forces
+  the saved-address-book sync. Even if the saved row is still missing, NEXUS now
+  refuses the moniker and asks for the number.
+  Rig: contact 20/20 (saved Rhema beats same-moniker profile; unsaved moniker
+  refused; profile-only list refused; unsaved JID refused; saved JID sends;
+  ambiguity/empty/number regressions), nx-prompt all green (saved-only rule),
+  sm 11/11, run-command 11/11, menu exact green, syntax checks pass. Zip rebuilt:
+  202,127 B (36 entries, 26 product files incl. rf/data/img.jpg).
+  NOT YET DEPLOYED - upload mellow-port/nexus-powerpack.zip through the panel,
+  extract into /home/container/mellow-md/, restart/reconnect so contacts sync,
+  then test "text Rhema ..." and a non-saved group moniker.
