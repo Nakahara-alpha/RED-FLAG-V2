@@ -12,7 +12,7 @@ Personal WhatsApp utility bot for one power-user. Standalone Baileys bot — own
    - Optional: `PQ_DIR`, `MQTT_URL`, `NEXUS_API_URL`, `PREFIX` (default `.`, changeable live with `.prefix <symbol>`)
 2. **Pick a login method** (config.env — or skip for QR):
    - `PAIRING_NUMBER=234…` → the bot prints an 8-char code; enter it at WhatsApp → Linked devices → *Link with phone number instead*. No scanning.
-   - `SESSION_ID=<gist id>` → Mellow-style: downloads ready-made creds from the session generator's gist.
+   - `SESSION_ID=<gist id>` → downloads ready-made creds from the session generator's gist.
    - Neither set → a QR appears in the terminal to scan once.
 3. **Run**:
    ```

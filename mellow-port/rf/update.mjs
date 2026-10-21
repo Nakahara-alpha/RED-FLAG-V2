@@ -9,6 +9,7 @@
 // refreshed from upstream and then re-stamped.
 import { execSync } from "child_process";
 import { restore, apply, ROOT } from "./patch.mjs";
+import { applyBranding } from "./branding.mjs";
 
 function run(cmd) {
   console.log(`$ ${cmd}`);
@@ -58,4 +59,6 @@ try {
 } finally {
   // 4) always re-stamp so the next boot has NEXUS + scheduler live
   apply();
+  // 5) a pull restores upstream's hardcoded name — put the visible brand back
+  applyBranding();
 }

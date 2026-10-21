@@ -880,3 +880,23 @@ the lyrics command sent TWO messages, antidelete still dead).**
   extract into /home/container/mellow-md/, restart, then say "save Moyin as
   +234..." once and test "text Moyin ..."; confirm a non-saved group moniker is
   still refused with nothing sent.
+
+- Round 10.9 (Oct 21, owner: "RENAME D BOT FROM MELLOW MD EVERYWHERE TO
+  𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2"): added `rf/branding.mjs`, a dedicated visible-name pass
+  for stock Mellow-MD strings that plugins cannot intercept. It rewrites the
+  connect banner (`MELLOW MD V…` + "Mellow MD is now online"), `.version`,
+  `.repo` (now a private-build notice, no upstream repo/Telegram link), `.play`
+  caption, stock menu fallback, `.sticker`/`.take` pack fallbacks, the error
+  report link, `config.js` botName/OwnerName default, and the WhatsApp linked-
+  device browser label. It runs after `rf/patch.mjs` in `container-index.js`
+  (so a restore can't undo it) and at the end of `rf/update.mjs`, so `.update
+  now` re-brands after a pull. Exact, idempotent replacements: already-branded
+  files are skipped; a missing upstream anchor logs a warning and boot
+  continues. `plugins/rf-update.js` and the panel start/restart logs now use the
+  brand too. Internal plumbing deliberately still says Mellow-MD: upstream
+  clone URL, `mellow-md/` folder, package name and the `mellow` plugin argument
+  must stay or updates break.
+  Rig: branding 11 files/20 replacements PASS (no old name/link remains,
+  idempotent second pass, missing-file safe, every patched file passes
+  `node --check`); syntax checks pass. Zip rebuilt with `rf/branding.mjs` and
+  `rf/update.mjs`; NOT YET DEPLOYED.

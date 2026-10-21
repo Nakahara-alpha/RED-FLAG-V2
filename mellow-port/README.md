@@ -1,9 +1,16 @@
-# mellow-port — RED FLAG features as Mellow-MD add-ons
+# 𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2 — RED FLAG features as Mellow-MD add-ons
 
 Staging area for migrating RED FLAG V2's unique features onto a stock **Mellow-MD**
-deploy. Everything here is copied into the Mellow bot's root. Mellow's own repo
-(`origin = DemmyJay-99/Mellow-MD`) never tracks these files, so pulling Mellow's
+deploy. Everything here is copied into the bot root. Mellow's own repo
+(`origin = DemmyJay-99/Mellow-MD`) never tracks these files, so pulling upstream
 updates can't wipe them.
+
+The **visible bot name is `𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2`**. `rf/branding.mjs` rewrites the
+stock Mellow-MD strings that plugins can't override (connect banner, `.version`,
+`.repo`, `.play`, sticker fallbacks, error link) on boot and after a manual
+update. The `mellow-md/` folder, upstream clone URL, package name and the
+`mellow` argument passed to plugins stay unchanged — those are plumbing, not
+branding, and renaming them would break updates.
 
 ## Model (no fork, no auto-update, you pull updates manually)
 
@@ -40,8 +47,12 @@ and plugin files are untracked by Mellow, so they ride through untouched.
 - `rf/patch.mjs` — idempotent, fail-safe patcher. `apply` | `restore` | `check`.
   If Mellow upstream moves an anchor line, `apply` refuses that file and warns
   loudly instead of corrupting it — fix the anchor here and re-run.
+- `rf/branding.mjs` — visible-name pass. Exact, idempotent replacements; a
+  missing upstream anchor warns but never blocks boot. `applyBranding()` is
+  exported for `rf/update.mjs` and the CLI can be run directly.
 - `rf/boot.mjs` — start wrapper: `apply()` then launch Mellow.
-- `rf/update.mjs` — the manual update ritual above.
+- `rf/update.mjs` — the manual update ritual above; re-applies branding after
+  the pull.
 
 ## Contract for ported code (next steps)
 

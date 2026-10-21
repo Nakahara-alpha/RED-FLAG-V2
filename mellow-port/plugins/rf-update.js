@@ -13,10 +13,11 @@ import { commandHandler } from "../lib/command.js";
 
 const node = process.execPath;
 const prefix0 = () => (process.env.PREFIX || ".").split(",")[0];
+const BOT_NAME = "𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2";
 
 const command = {
   name: "update",
-  description: "Update Mellow (keeps NEXUS + scheduler). `update now` applies it.",
+  description: "Update the bot (keeps NEXUS + scheduler). `update now` applies it.",
   category: "owner",
   usage: "update | update now",
   ownerOnly: true,
@@ -31,7 +32,7 @@ const command = {
         execSync("git fetch", { cwd, stdio: "pipe" });
         const local = execSync("git rev-parse HEAD", { cwd }).toString().trim();
         const remote = execSync("git rev-parse @{u}", { cwd }).toString().trim();
-        if (local === remote) return say("✅ Mellow is already up to date.");
+        if (local === remote) return say(`✅ ${BOT_NAME} is already up to date.`);
         const count = execSync("git rev-list --count HEAD..@{u}", { cwd }).toString().trim();
         return say(`⬆️ ${count} new commit(s) available.\nSend *${prefix0()}update now* to apply — NEXUS stays.`);
       } catch (e) {
@@ -39,7 +40,7 @@ const command = {
       }
     }
 
-    await say("⚡ Updating Mellow… stripping hooks, pulling, re-applying.");
+    await say(`⚡ Updating ${BOT_NAME}… stripping hooks, pulling, re-applying.`);
     let out = "";
     try {
       out = execSync(`"${node}" rf/update.mjs`, { cwd, encoding: "utf8" });

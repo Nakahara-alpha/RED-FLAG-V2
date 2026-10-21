@@ -3,6 +3,7 @@ import {existsSync, mkdir, readdirSync, writeFileSync} from "fs";
 import os from "os";
 import path from "path";
 const SESSION_ID = '870f5232ee5e8e07a48c1561a202ec3b';
+const BOT_NAME = "𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2";
 
 // RED FLAG hook: before Mellow starts, stamp our NEXUS wake-word + scheduler
 // hooks into Mellow's files. Idempotent and re-applied every boot; nothing lives
@@ -17,28 +18,41 @@ const applyRf = () => {
   }
 };
 
+// Stock Mellow-MD hardcodes its old name in the connection banner, .version,
+// .repo, sticker fallbacks and the error link. Apply the visible-brand pass
+// AFTER the core patch, so it cannot be overwritten by a restore, and before
+// PM2 starts so the loaded modules already carry the new name.
+const applyBranding = () => {
+  try {
+    console.log("[RF] applying bot branding…");
+    execSync(`"${process.execPath}" rf/branding.mjs`, {stdio: "inherit", cwd: "mellow-md"});
+  } catch (err) {
+    console.error(`[RF] branding step failed: ${err.message}`);
+  }
+};
+
 const startPm2 = () => {
-  console.log("Starting Mellow-MD with PM2...");
+  console.log(`Starting ${BOT_NAME} with PM2...`);
   try {
     const pm2 = spawn("yarn", ["start"], {stdio: "inherit", cwd: "mellow-md"});
     let restartCount = 0;
     const maxRestarts = 5;
     pm2.on("exit", (code) => {
       if (code !== 0) {
-        console.error(`Mellow-MD process exited with code ${code}`);
+        console.error(`${BOT_NAME} process exited with code ${code}`);
       }
     });
     // pm2.on('error', (err) => {
-    //     console.error(`Error starting Mellow-MD with PM2: ${err.message}`);
+    //     console.error(`Error starting ${BOT_NAME} with PM2: ${err.message}`);
     // })
     if (pm2.stderr) {
       pm2.stderr.on("data", (data) => {
         const output = data.toString();
         if (output.includes("restarting")) {
           restartCount++;
-          console.warn(`Mellow-MD is restarting... (${restartCount}/${maxRestarts})`);
+          console.warn(`${BOT_NAME} is restarting... (${restartCount}/${maxRestarts})`);
           if (restartCount >= maxRestarts) {
-            console.error("Mellow-MD has reached the maximum restart limit. Please check the logs for more details.");
+            console.error(`${BOT_NAME} has reached the maximum restart limit. Please check the logs for more details.`);
             pm2.kill();
           }
         }
@@ -49,13 +63,13 @@ const startPm2 = () => {
       pm2.stdout.on("data", (data) => {
         const output = data.toString();
         if (output.includes("Checking for updates...")) {
-          console.log("Mellow-MD started successfully with PM2");
+          console.log(`${BOT_NAME} started successfully with PM2`);
           restartCount = 0; // reset restart count on successful start
         }
       });
     }
   } catch (err) {
-    console.error(`Error starting Mellow-MD with PM2: ${err.message}`);
+    console.error(`Error starting ${BOT_NAME} with PM2: ${err.message}`);
   }
 };
 
@@ -160,11 +174,13 @@ const packageJsonPathExists = existsSync(packageJsonPath);
     await cloneRepo()
     checkDependencies()
     cleanupDisk()
+    applyBranding();
   } else {
     cleanupDisk();        // free space BEFORE any verify/install can run
     checkDependencies();
     cleanupDisk();        // clear whatever the install just added to the caches
     applyRf();
+    applyBranding();      // after the core patch, before PM2 loads the files
     startPm2();
   }
 

@@ -136,7 +136,7 @@ const handleMessage = async (sock, message) => {
         `\n*Bot Version:* ${botVersion}` +
         `\n*Chat ID:* ${chatID}` +
         `\n*Error:* ${error.message}` +
-        `\n*Report issues to:* https://t.me/mellowmdgc/2`;
+        `\n*Report issues to:* the bot owner`;
       await sock.sendMessage(
         botID,
         {
