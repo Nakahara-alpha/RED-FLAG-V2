@@ -6,6 +6,7 @@ import { setSock, startScheduler } from "./scheduler.js";
 import { getText, contentTypeOf, senderPhoneJid, resolvePhoneJid } from "../lib/helpers.js";
 import { cacheMsg } from "../db/queries.js";
 import { attachHistorySync } from "./history.js";
+import { syncSavedContacts } from "../lib/contact-sync.js";
 
 export async function attachRf(sock) {
   // Scheduler: digest, reminders, deadlines, habits, recurring, birthdays, anime
@@ -67,6 +68,10 @@ export async function attachRf(sock) {
 
   // Backfill: WhatsApp on-demand / bootstrap history (opt-in via HISTORY_SYNC=1).
   attachHistorySync(sock);
+
+  // Restore the owner's saved contact names from app state. Fire-and-forget:
+  // contact sync must never delay or break the live connection.
+  void syncSavedContacts(sock);
 
   console.log(
     "[RF] hooks attached — scheduler + live msg-cache" +

@@ -821,3 +821,30 @@ the lyrics command sent TWO messages, antidelete still dead).**
   NOT YET DEPLOYED - upload mellow-port/nexus-powerpack.zip through the panel,
   extract into /home/container/mellow-md/, restart/reconnect so contacts sync,
   then test "text Rhema ..." and a non-saved group moniker.
+
+- Round 10.7 (Oct 21, owner: "I told him to DM Moyin, I have a contact saved as
+  Moyin, but it said it couldn't find it; I haven't updated yet"):
+  (1) WHY SAVED NAMES WERE MISSING: Mellow constructs Baileys with
+  `shouldSyncHistoryMessage: () => false`. Baileys only enters app-state sync
+  from its history-sync state machine, so Mellow never ran app-state sync at
+  all. Saved WhatsApp names live in app-state contact actions; the contacts
+  table only received push names from `contacts.update`. The old store's
+  `INSERT OR REPLACE` then erased a saved name whenever a later partial update
+  carried only the push name. So neither Rhema nor Moyin could be found by their
+  saved names, and the new saved-only guard would (correctly) refuse a moniker
+  while still leaving no saved row to send to.
+  (2) CONTACT APP-STATE REPLAY: new `rf/lib/contact-sync.js` calls
+  `sock.resyncAppState(ALL_WA_PATCH_NAMES, true)` once per process from
+  `attachRf`. Mellow's local app-state version is empty, so this requests the
+  snapshot and Baileys replays the contact actions through the stock
+  `contacts.upsert` handler; the COALESCE upsert keeps the saved `name`. It is
+  fire-and-forget, retries on the next reconnect if it fails, and does NOT turn
+  on HISTORY_SYNC or ingest message history. No re-pairing is required.
+  Rig: contact-sync 5/5 (all five app-state collections requested, initial-sync
+  flag set, one replay per process, missing-method no-op), contact 20/20,
+  nx-prompt green, sm 11/11, run-command 11/11, menu exact green, syntax checks
+  pass. Zip rebuilt: 202,976 B (37 entries, 27 product files incl.
+  rf/data/img.jpg and rf/lib/contact-sync.js).
+  NOT YET DEPLOYED - upload mellow-port/nexus-powerpack.zip, extract into
+  /home/container/mellow-md/, restart once so app-state sync runs, then test
+  "who's in my contacts?", "text Moyin ..." and a non-saved group moniker.
