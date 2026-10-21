@@ -755,3 +755,39 @@ the lyrics command sent TWO messages, antidelete still dead).**
   NOT YET DEPLOYED - upload mellow-port/nexus-powerpack.zip through the panel,
   extract into /home/container/mellow-md/, restart, then live-verify .menu and
   the NEXUS argument/bro behavior.
+
+- Round 10.5 (Oct 21, owner: "finish the contacts lookup" + "I want the exact
+  same menu text formatting and everything"):
+  (1) SAVED WHATSAPP CONTACTS: NEXUS now reads Mellow's own contacts table
+  (populated by the upstream contacts.upsert / contacts.update / history-sync
+  handlers). New list_contacts tool searches saved names/notify names/numbers;
+  send_message accepts a saved contact name as well as a number or JID. One
+  match sends; several matches return the candidates and send NOTHING until the
+  owner picks one; no match asks for a number instead of guessing. LID rows are
+  resolved to real PN JIDs when a mapping exists, and an empty recipient is
+  refused before sending. list_contacts and send_message are in
+  OWNER_ONLY_TOOLS, so members/sudo'd members can never read or use the owner's
+  contact book. store.saveContact now uses ON CONFLICT + COALESCE, so a partial
+  WhatsApp contact update does not erase a name already saved.
+  (2) MENU EXACT FRAME: .menu now emits the owner-approved menu verbatim - same
+  header, section order, icons, every command line, bars, spacing and footer.
+  .nexus sits in SYSTEM as "Relay to the Nexus API" for display, while .help
+  keeps the fuller description. p/gif/backfill/news/update/relay still work and
+  still answer .help, but are intentionally hidden from the visible list. The
+  body is rendered as one block and compared line-for-line against the pasted
+  menu in the rig.
+  (3) MENU IMAGE DELIVERY: because WhatsApp caps image captions at 1,024 chars,
+  the long menu is now sent as img.jpg first, then the complete menu as one text
+  message (instead of splitting header and sections across messages). A short
+  menu still goes as one image+caption; a missing image falls back to text.
+  Rig: contact 14/14 (one-match send, ambiguous refusal, unknown refusal,
+  empty-recipient refusal, LID handling, name-preserving update), menu exact
+  comparison all true (image 70,273 B; no p/gif in list; .help p works),
+  nx-prompt all green (incl. list_contacts owner wall and contact rule),
+  sm 11/11, run-command 11/11, syntax checks pass. Zip rebuilt: 201,151 B
+  (36 entries, 26 product files incl. rf/data/img.jpg).
+  NOT YET DEPLOYED - upload mellow-port/nexus-powerpack.zip through the panel,
+  extract into /home/container/mellow-md/, restart, then live-verify .menu
+  (image + exact full text), "who's in my contacts?", "text Tunde ...", and an
+  ambiguous contact name. If the contact list is empty, let WhatsApp finish its
+  contact sync or reconnect the session, then ask again.

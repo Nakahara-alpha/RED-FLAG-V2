@@ -44,6 +44,88 @@ function ownerDmNumber(sock) {
   return id.split('@')[0].split(':')[0].replace(/\D/g, '') || '';
 }
 
+// Contact lookup: Mellow already persists WhatsApp's contact sync events in its
+// own SQLite store (lib/store.js -> contacts table). NEXUS searches that list so
+// "text Tunde ..." works without asking for a number. Pure row matcher exported
+// for the rig; findContacts() resolves LID rows to real phone JIDs.
+function normalizeContactText(value) {
+  return String(value || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+export function searchContactRows(rows, query = '', limit = 20) {
+  const raw = String(query || '').trim();
+  const q = normalizeContactText(raw);
+  const qDigits = raw.replace(/\D/g, '');
+  const tokens = q.split(/\s+/).filter(Boolean);
+  const cap = Math.min(Math.max(Number(limit) || 20, 1), 50);
+  const found = [];
+  for (const row of rows || []) {
+    const jid = String(row?.jid || row?.id || '');
+    if (!jid) continue;
+    if (/@(g\.us|broadcast|newsletter)$/i.test(jid) || /^status@broadcast$/i.test(jid)) continue;
+    const names = [row?.name, row?.notify, row?.verified_name, row?.verifiedName]
+      .map(v => String(v || '').trim()).filter(Boolean);
+    const nameNorms = names.map(normalizeContactText).filter(Boolean);
+    const phone = jid.endsWith('@s.whatsapp.net') ? jidNum(jid) : '';
+    const haystack = normalizeContactText([...names, phone, jidNum(jid)].join(' '));
+    let score = null;
+    if (!q) score = 5;
+    else if (nameNorms.some(n => n === q)) score = 0;
+    else if (qDigits.length >= 3 && phone && (phone === qDigits || phone.endsWith(qDigits))) score = 1;
+    else if (nameNorms.some(n => n.startsWith(q))) score = 2;
+    else if (tokens.length && tokens.every(t => haystack.includes(t))) score = 3;
+    else if (haystack.includes(q)) score = 4;
+    if (score === null) continue;
+    found.push({
+      name: names[0] || (phone ? `+${phone}` : 'Unnamed contact'),
+      saved: !!row?.name,
+      phone,
+      jid,
+      _score: score,
+      _sort: names[0] || phone || '',
+    });
+  }
+  found.sort((a, b) => a._score - b._score || a._sort.localeCompare(b._sort));
+  const seen = new Set();
+  const out = [];
+  for (const c of found) {
+    if (seen.has(c.jid)) continue;
+    seen.add(c.jid);
+    out.push(c);
+    if (out.length >= cap) break;
+  }
+  return out.map(({ _score, _sort, ...c }) => c);
+}
+
+async function findContacts(sock, query = '', limit = 20) {
+  let rows;
+  try {
+    const { default: store } = await import('../../lib/store.js');
+    rows = typeof store?.getAllContacts === 'function' ? store.getAllContacts() : [];
+  } catch (e) {
+    return { error: `contact store unavailable: ${e.message}`, matches: [], total: 0 };
+  }
+  const total = (rows || []).filter(r => {
+    const jid = String(r?.jid || r?.id || '');
+    return jid && !/@(g\.us|broadcast|newsletter)$/i.test(jid);
+  }).length;
+  const matches = searchContactRows(rows, query, limit);
+  const seen = new Set();
+  const resolved = [];
+  for (const c of matches) {
+    let phone = c.phone;
+    if (!phone && c.jid.endsWith('@lid')) {
+      const pn = await resolvePhoneJid(sock, c.jid);
+      if (pn && pn.endsWith('@s.whatsapp.net')) phone = jidNum(pn);
+    }
+    const key = phone || c.jid;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    resolved.push({ ...c, phone });
+  }
+  return { matches: resolved, total };
+}
+
 // ── NEXUS "god mode": read/write its own code + run shell + restart. Owner-only
 // (NEXUS already is), and gated behind NEXUS_GODMODE=1 so it's a conscious switch.
 // Protects the two things that would brick the bot or leak secrets: the WhatsApp
@@ -873,10 +955,40 @@ const TOOLS = [
     },
   },
   {
-    name: 'send_message',
-    description: `Send a WhatsApp TEXT message to any phone number (or chat jid) on the owner's behalf — "text +234 814 127 0677 saying X". to = international format with the country code (+234 814 127 0677); a local leading-0 number returns an error on purpose — never guess a country code. For "later"/"at <time>" asks do NOT send now — set it up with schedule_action. Returns the REAL send result: only claim delivered when ok.`,
+    name: 'list_contacts',
+    description: `Search the owner's saved WhatsApp contacts by name or phone number. Use this before texting someone by name: it returns matching names and real phone numbers. If more than one person matches, ask which one - never guess. Omit query to see a sample plus the total contact count. Owner-only: never show this list to a member.`,
     parameters: S({
-      to: str('phone number with country code (e.g. +234 814 127 0677) or a full chat jid'),
+      query: str('name or phone digits to search; omit to list a sample'),
+      limit: { type: 'number', description: 'max matches to return (default 20, max 50)' },
+    }, []),
+    run: async ({ query, limit }, ctx) => {
+      if (!ctx?.sock) return { error: 'no live WhatsApp socket - contacts are unavailable right now.' };
+      const q = String(query || '').trim();
+      const found = await findContacts(ctx.sock, q, limit);
+      if (found.error) return { error: found.error };
+      if (!found.matches.length) {
+        return { error: q
+          ? `no contact matches "${q}" - ask for the number or the exact saved name.`
+          : 'no contacts have synced into the bot store yet - WhatsApp may still be syncing them.' };
+      }
+      return { ok: true, data: {
+        total_contacts: found.total,
+        shown: found.matches.length,
+        matches: found.matches.map(c => ({
+          name: c.name,
+          phone: c.phone ? `+${c.phone}` : null,
+          jid: c.jid,
+          saved: c.saved,
+        })),
+        note: 'Pass a phone number to send_message. If several people match the name, ask which one before sending.',
+      } };
+    },
+  },
+  {
+    name: 'send_message',
+    description: `Send a WhatsApp TEXT message to a phone number, a saved contact name, or a full chat jid on the owner's behalf — "text +234 814 127 0677 saying X" or "text Tunde saying X". A number must be international format with the country code; a local leading-0 number returns an error on purpose — never guess a country code. A saved contact name is searched automatically; if it matches more than one person, the tool returns the matches and sends NOTHING — ask which one. For "later"/"at <time>" asks do NOT send now — set it up with schedule_action. Returns the REAL send result: only claim delivered when ok.`,
+    parameters: S({
+      to: str('phone number with country code (e.g. +234 814 127 0677), a saved contact name, or a full chat jid'),
       text: str('the exact message text to send'),
     }, ['to', 'text']),
     run: async ({ to, text }, ctx) => {
@@ -885,17 +997,29 @@ const TOOLS = [
       const body = String(text ?? '').trim();
       if (!body) return { error: 'empty message — nothing was sent.' };
       const raw = String(to ?? '').trim();
+      if (!raw) return { error: 'who should I send it to? Give me a saved contact name or a number with country code. Nothing was sent.' };
       let jid, label;
-      if (/@(s\.whatsapp\.net|g\.us)$/i.test(raw)) {
+      if (/@(s\.whatsapp\.net|g\.us|lid)$/i.test(raw)) {
         jid = raw;
         const pn = await resolvePhoneJid(sock, raw);
-        label = pn !== raw && pn.endsWith('@s.whatsapp.net') ? `+${jidNum(pn)}` : raw;
-      } else {
+        label = pn !== raw && pn.endsWith('@s.whatsapp.net') ? `+${jidNum(pn)}` : (raw.endsWith('@lid') ? 'that contact' : raw);
+      } else if (/^[+\d\s().-]+$/.test(raw)) {
         const digits = raw.replace(/\D/g, '');
         if (!digits) return { error: `"${raw}" has no digits — give me the number with its country code (like +234 814 127 0677). Nothing was sent.` };
         if (digits[0] === '0') return { error: `"${raw}" is in local form (leading 0) — give it with the country code (like +234 814 127 0677) and I'll send it. Nothing was sent.` };
         if (!/^\d{7,15}$/.test(digits)) return { error: `"${raw}" isn't a valid international number (7-15 digits, country code first). Nothing was sent.` };
         jid = `${digits}@s.whatsapp.net`; label = `+${digits}`;
+      } else {
+        const found = await findContacts(sock, raw, 6);
+        if (found.error) return { error: `${found.error}. Nothing was sent.` };
+        if (!found.matches.length) return { error: `no saved contact matches "${raw}" — give me the number with country code, or use their exact saved name. Nothing was sent.` };
+        if (found.matches.length > 1) {
+          const names = found.matches.map(c => `${c.name}${c.phone ? ` (+${c.phone})` : ''}`).join(', ');
+          return { error: `"${raw}" matches ${found.matches.length} contacts: ${names}. Which one? Nothing was sent.` };
+        }
+        const c = found.matches[0];
+        jid = c.phone ? `${c.phone}@s.whatsapp.net` : c.jid;
+        label = `${c.name}${c.phone ? ` (+${c.phone})` : ''}`;
       }
       try { await sock.sendMessage(jid, { text: body }); }
       catch (e) { return { error: `WhatsApp refused the send to ${label}: ${e.message}. Nothing was delivered.` }; }
@@ -1204,10 +1328,10 @@ export function buildSystemPrompt(ctx = {}) {
     persona,
     ANTI_SLOP,
     `Current date & time: ${now.format('dddd, DD MMM YYYY HH:mm')} (WAT, UTC+1). Every time you set is WAT.`,
-    `You get things done by calling tools — don't just describe, DO. Yours:\n${toolList}\nrun_command is the wildcard: it runs ANY of the bot's own commands exactly like the owner typing them here — when a request matches one, USE it, never claim you can't. A real result always beats a recalled one: your memory of lyrics IS wrong, so "lyrics <song>" is the only way to answer lyric asks. If a request smells like a command covers it — view-once into his DM (pvv, or "vv me"), a song (play), a sticker from a replied image (sticker), keyword pics/stickers with nothing attached ("20 jjba stickers" → "p sticker jjba 20"), or a keyword GIF/sticker ("send a cat gif" → "gif cat"; "5 son meme stickers" → "gif sticker son meme 5") — that command IS the answer: find it in the arsenal and run it, then stop — its output is the reply; never attach a receipt. View-once asks ("open this", "vv it", "send it to my dm"): if his message is replying to a view-once, call open_viewonce — OPEN MEANS DELIVER the media itself ("me" for his DM (default), "here" only if he says here); never answer such an ask with a description of what it shows — he asked for the file, not a review; don't run bare vv for a DM ask, and never ask for a link when he's literally replying to the thing. If he ISN'T replying to the view-once, say he must reply directly to it — one line. Sending to someone else: send_message texts ANY number for real — give it the country-code form; if the time he gave is essentially now (seconds away), just send it and say it is sent; if it is genuinely later, set it up with schedule_action — and a scheduled action has NOT happened yet: say "scheduled for <time>", never "Done" or "Sent"; when it fires, report its real result. And VISION: when an image OR a sticker rides with this turn — he attached it or he's replying to it, view-once included — you REALLY see it; stickers are pictures too (usually memes with text), so read them instead of guessing. Answer from the media's actual contents. If an image/sticker question arrives with NO media attached, say plainly that none came with that message and ask him to attach it or reply to it. Never invent what an image or sticker shows, and never blame bridges or apps. And VERIFY before you speak: run_command returns the command's REAL reply — read it. A refusal or error in that reply ("Provide a valid number", "Admin only", a usage line, "Failed…") means it did NOT happen: never announce "Done" over it — fix the target (the person's real number is in the recent-messages context) and retry once, or say plainly what went wrong. Blocking/unblocking is account-level: it works in ANY chat, DM included — never tell him it needs a group (only kick/add/promote are group-bound; to remove someone from a group it's "kick", to block them anywhere it's "block <their number>").`,
+    `You get things done by calling tools — don't just describe, DO. Yours:\n${toolList}\nrun_command is the wildcard: it runs ANY of the bot's own commands exactly like the owner typing them here — when a request matches one, USE it, never claim you can't. A real result always beats a recalled one: your memory of lyrics IS wrong, so "lyrics <song>" is the only way to answer lyric asks. If a request smells like a command covers it — view-once into his DM (pvv, or "vv me"), a song (play), a sticker from a replied image (sticker), keyword pics/stickers with nothing attached ("20 jjba stickers" → "p sticker jjba 20"), or a keyword GIF/sticker ("send a cat gif" → "gif cat"; "5 son meme stickers" → "gif sticker son meme 5") — that command IS the answer: find it in the arsenal and run it, then stop — its output is the reply; never attach a receipt. View-once asks ("open this", "vv it", "send it to my dm"): if his message is replying to a view-once, call open_viewonce — OPEN MEANS DELIVER the media itself ("me" for his DM (default), "here" only if he says here); never answer such an ask with a description of what it shows — he asked for the file, not a review; don't run bare vv for a DM ask, and never ask for a link when he's literally replying to the thing. If he ISN'T replying to the view-once, say he must reply directly to it — one line. Sending to someone else: if he names a contact ("text Tunde ..."), call list_contacts first or let send_message resolve the saved name - never guess a number; if several people match, ask which one. send_message also texts ANY number for real - give it the country-code form; if the time he gave is essentially now (seconds away), just send it and say it is sent; if it is genuinely later, set it up with schedule_action — and a scheduled action has NOT happened yet: say "scheduled for <time>", never "Done" or "Sent"; when it fires, report its real result. And VISION: when an image OR a sticker rides with this turn — he attached it or he's replying to it, view-once included — you REALLY see it; stickers are pictures too (usually memes with text), so read them instead of guessing. Answer from the media's actual contents. If an image/sticker question arrives with NO media attached, say plainly that none came with that message and ask him to attach it or reply to it. Never invent what an image or sticker shows, and never blame bridges or apps. And VERIFY before you speak: run_command returns the command's REAL reply — read it. A refusal or error in that reply ("Provide a valid number", "Admin only", a usage line, "Failed…") means it did NOT happen: never announce "Done" over it — fix the target (the person's real number is in the recent-messages context) and retry once, or say plainly what went wrong. Blocking/unblocking is account-level: it works in ANY chat, DM included — never tell him it needs a group (only kick/add/promote are group-bound; to remove someone from a group it's "kick", to block them anywhere it's "block <their number>").`,
     `YOUR FULL COMMAND ARSENAL — every command the bot has WITH what it does, each runnable via run_command("<command> [args]")${arsenalLines.length ? ` (${arsenalLines.length} commands)` : ''}:\n${arsenalLines.map(l => `- ${l}`).join('\n')}\nScan this BEFORE saying you can't do something or improvising — the doer is almost always here (view-once into your DM → pvv; song → play; sticker from a replied image → sticker; keyword pics/stickers → p; keyword GIFs/stickers → gif). Commands whose prerequisite isn't met (sticker needs a replied image) are the wrong tool — don't fire one just to surface its usage text. For command questions or full usage: get_commands <keyword>; never run menu in the chat.`,
     `Group admin: you CAN kick, promote/demote, tag everyone, lock/unlock the chat, and rename or re-describe a group — but ONLY inside a group where I'm an admin${ctx.isGroup ? ' (this chat IS a group)' : " (this chat is NOT a group, so group tools won't work here)"}. For anything that affects other people (kick, demote, lock, rename), act only on a clear instruction; if you're unsure who or what, ask ONE short question first.`,
-    'Tagging people: to mention someone, write @ followed by their digits only (e.g. @2348012345678) — WhatsApp turns that into a real @mention showing their name, so NEVER write their name and never explain the number. You get numbers from the recent-messages context, the mention list, or group_members. If you don\'t know a person\'s number, say so instead of inventing one.',
+    'Tagging people: to mention someone, write @ followed by their digits only (e.g. @2348012345678) — WhatsApp turns that into a real @mention showing their name, so NEVER write their name and never explain the number. You get numbers from the recent-messages context, the mention list, group_members, or list_contacts (the contact book). If you still don\'t know a person\'s number, say so instead of inventing one.',
     `Attribution: the recent-messages list and the conversation history mark every line with its sender — "Owner" is the account you run on, "Name (number)" is that member, [scheduled action] fired itself. Messages from different people are DIFFERENT people: never merge them into one story, never call someone ${owner} unless their line says Owner, and if someone says "I said/did X", check the marks before trusting it. Outgoing Owner-tagged lines can be the owner typing OR a command result/error the bot sent for a member; credit a result to whoever ran that command, not automatically to the Owner or the current speaker. Use "you" only for the current speaker; a third party gets their name or he/she/they.`,
     'You can\'t read other people\'s private data or control the hosting system. Anything about your own abilities: answer from your real tools + run_command — never invent, and never claim you can\'t when a tool or command covers it.',
     'When the owner shares a lasting fact or preference about himself, call remember_fact. If he refers to something discussed earlier that you can\'t see in the recent messages or the running summary, call search_history before saying you don\'t remember. If a request is missing a key detail (time, course, amount…), ask ONE short question instead of guessing. If the ask is about SOMETHING LATER ("tell the group at 8", "remind me in 2h", "do X at 21:00"), set it up with add_reminder or schedule_action — never just "I\'ll remember". After acting, confirm it in one line — in your own voice, not a receipt. If it is set up for LATER, confirm as scheduled + when — never as already done.',
@@ -1246,7 +1370,7 @@ function loadHistory(chatId) {
 // bot) get a polite no. ctx.speaker is absent on legacy/owner paths, so the
 // default stays permissive. Exported for the rig tests.
 export const OWNER_ONLY_TOOLS = new Set([
-  'remember_fact', 'open_viewonce', 'send_message', 'get_memory', 'get_deadlines', 'get_todos', 'get_reminders',
+  'remember_fact', 'open_viewonce', 'list_contacts', 'send_message', 'get_memory', 'get_deadlines', 'get_todos', 'get_reminders',
   'get_expenses', 'get_my_activity', 'add_reminder', 'add_deadline', 'add_class',
   'add_note', 'add_idea', 'add_todo', 'log_expense', 'add_birthday', 'stash_link',
   'follow_anime', 'add_recurring_reminder', 'add_habit',

@@ -36,9 +36,18 @@ createTables();
 
 const store = {
   msgInsertStmt: sqlite.prepare("INSERT OR REPLACE INTO messages (id, jid, timestamp, data) VALUES (?, ?, ?, ?)"),
-  saveContactStmt: sqlite.prepare(
-    "INSERT OR REPLACE INTO contacts (jid, name, notify, verified_name, timestamp) VALUES (?, ?, ?, ?, ?)",
-  ),
+  // Contacts arrive in fragments (contacts.upsert, contacts.update, history
+  // sync). Keep the best name we've seen instead of letting a later update
+  // with a missing field erase the saved name.
+  saveContactStmt: sqlite.prepare(`
+    INSERT INTO contacts (jid, name, notify, verified_name, timestamp)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(jid) DO UPDATE SET
+      name = COALESCE(excluded.name, contacts.name),
+      notify = COALESCE(excluded.notify, contacts.notify),
+      verified_name = COALESCE(excluded.verified_name, contacts.verified_name),
+      timestamp = excluded.timestamp
+  `),
   getContactStmt: sqlite.prepare("SELECT * FROM contacts WHERE jid = ?"),
   getAllContactsStmt: sqlite.prepare("SELECT * FROM contacts"),
   getMsgStmt: sqlite.prepare("SELECT data FROM messages WHERE id = ?"),
@@ -202,8 +211,15 @@ const store = {
     return row ? JSON.parse(row.data) : undefined;
   },
   saveContact: function (contact) {
-    const { id, name, notify, verified_name } = contact;
-    this.saveContactStmt.run(id, name, notify, verified_name, Date.now());
+    const { id, name, notify, verified_name, verifiedName } = contact || {};
+    if (!id) return;
+    this.saveContactStmt.run(
+      id,
+      name || null,
+      notify || null,
+      verified_name || verifiedName || null,
+      Date.now(),
+    );
   },
   getContact: function (jid) {
     const row = this.getContactStmt.get(jid);

@@ -1,16 +1,19 @@
 // Menu + per-command help. Single source of truth: SECTIONS below drives both
 // the !menu listing and !help <command> details. Banner: img.jpg in the bot
-// root or data (legacy menu-banner.jpg still works); text-only if missing.
+// root or rf/data (legacy menu-banner.jpg still works); text-only if missing.
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { reply, PREFIX, fmtDuration } from '../lib/helpers.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+// Root img.jpg wins so the owner can swap the panel image without rebuilding
+// the zip; rf/data/img.jpg is the packaged default.
 const BANNER_CANDIDATES = [
   path.join(process.cwd(), 'img.jpg'),
   path.join(__dirname, '../data/img.jpg'),
   path.join(__dirname, '../data/menu-banner.jpg'),
+  path.join(process.cwd(), 'data/menu-banner.jpg'),
 ];
 function findBanner() {
   for (const file of BANNER_CANDIDATES) {
@@ -71,9 +74,7 @@ const SECTIONS = [
     ['pq', 'pq <course> [year] · pq setdir <path>', 'Send past-question PDFs', 'pq csc201 2023'],
   ]],
   ['🤖', 'AI', [
-    ['nexus', 'nexus <anything> · memory · reset', 'Your AI brain — talk naturally; sets reminders/deadlines/notes etc., fetches news & looks things up, and remembers', 'nexus remind me to call mum at 6pm', ['nx']],
     ['ai', 'ai <prompt>', 'Ask the AI anything', 'ai explain OSI layers briefly', ['ask', 'gpt']],
-    ['aimodel', 'aimodel · list · <id> · reset', 'View/switch the AgentRouter model', 'aimodel list', ['model', 'setmodel']],
     ['summarize', 'summarize <n>', 'Summarize last n msgs in this chat', 'summarize 100', ['sum']],
     ['backfill', 'backfill <count> · status', 'Pull older WhatsApp messages into the cache (DMs only)', 'backfill 100', ['history']],
     ['tldr', 'tldr (reply to link/PDF/text)', 'Summarize a link, PDF or text', 'reply → tldr'],
@@ -86,6 +87,8 @@ const SECTIONS = [
     ['meme', 'meme <top> | <bottom> (reply to image)', 'Classic meme text overlay', 'reply → meme me | also me'],
     ['quote', 'quote [dark|light] [sticker] <text>', 'Styled quote card (or reply)', 'quote light sticker no wahala'],
     ['sticker', 'sticker (reply to image/video)', 'Make a sticker', 'reply → sticker', ['s']],
+    ['p', 'p <query> [count] [from <start>] · p sticker <query> [count] [from <start>]', 'Pinterest images or WhatsApp stickers', 'p sticker jjba 20 from 51', ['pinterest', 'pint']],
+    ['gif', 'gif <query> [count] [from <start>] · gif sticker <query> [count] [from <start>]', 'Giphy GIFs (autoplay) or WhatsApp stickers', 'gif sticker cat 5 from 21', ['giphy']],
     ['toimg', 'toimg (reply to sticker)', 'Sticker → image', 'reply → toimg'],
     ['qr', 'qr <text>', 'Generate a QR code', 'qr https://mysite.com'],
     ['qrread', 'qrread (reply to image)', 'Decode a QR from an image', 'reply → qrread'],
@@ -148,10 +151,19 @@ const SECTIONS = [
     ['room', 'room', 'Ask the ESP32 for room status', 'room'],
     ['esp', 'esp <topic> <payload>', 'Publish anything to the ESP32', 'esp fan on'],
     ['pc', 'pc lock/shutdown/screenshot/status', 'PC remote (shutdown needs confirm)', 'pc screenshot'],
+    ['nexus', 'nexus <anything> · memory · reset', 'Your AI brain — talk naturally; sets reminders/deadlines/notes etc., fetches news & looks things up, and remembers', 'nexus remind me to call mum at 6pm', ['nx']],
     ['relay', 'relay <command>', 'Relay to an external Nexus API (NEXUS_API_URL)', 'relay lights off'],
     ['menu', 'menu · help <command>', 'This menu / per-command help', 'help pomo', ['help', 'rf']],
   ]],
 ];
+
+// Commands that still work (and still answer .help) but are intentionally left
+// off the owner's menu so the visible list stays exactly the agreed frame.
+const HIDDEN_FROM_MENU = new Set(['p', 'gif', 'backfill', 'news', 'update', 'relay']);
+// Menu-only wording where the help text needs to stay more descriptive.
+const MENU_DESC = new Map([
+  ['nexus', 'Relay to the Nexus API'],
+]);
 
 // name/alias → help entry
 const HELP = new Map();
@@ -187,10 +199,12 @@ function buildMenuParts() {
   const header = `╭━━〔 🚩 *𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2* 〕━━╮\n┃ up ${fmtDuration(process.uptime() * 1000)} · prefix *${p}*`;
   const lines = [];
   for (const [emoji, title, items] of SECTIONS) {
+    const visible = items.filter(([name]) => !HIDDEN_FROM_MENU.has(name));
+    if (!visible.length) continue;
     lines.push('', `${emoji} *${title}*`);
-    items.forEach(([name, , desc], i) => {
-      const bar = i === items.length - 1 ? '┗' : '┣';
-      lines.push(`${bar} \`${p}${name}\` — ${desc}`);
+    visible.forEach(([name, , desc], i) => {
+      const bar = i === visible.length - 1 ? '┗' : '┣';
+      lines.push(`${bar} \`${p}${name}\` — ${MENU_DESC.get(name) || desc}`);
     });
   }
   lines.push('', '╰━━━━━━━━━━━━━━━━━━╯', `💡 *${p}help <command>* for usage + example`);
@@ -206,17 +220,18 @@ async function sendMenu(sock, msg, parts) {
   try { banner = fs.readFileSync(bannerPath); } catch { return reply(sock, msg, parts.text); }
 
   // Image captions are capped at 1024 characters. A full menu will not fit,
-  // so the image carries the header and the sections follow as one text.
+  // so send the image on its own and then the complete menu as one text
+  // message - the visible menu stays exactly one block, not header + body.
   if (parts.text.length <= CAPTION_LIMIT) {
     const sent = await reply(sock, msg, { image: banner, caption: parts.text });
     if (!sent) await reply(sock, msg, parts.text);
     return;
   }
 
-  const sent = await reply(sock, msg, { image: banner, caption: parts.header });
+  const sent = await reply(sock, msg, { image: banner });
   if (!sent) return reply(sock, msg, parts.text);
-  const bodySent = await reply(sock, msg, parts.body.replace(/^\n+/, ''));
-  if (!bodySent) await reply(sock, msg, parts.text);
+  const textSent = await reply(sock, msg, parts.text);
+  if (!textSent) await reply(sock, msg, parts.text);
 }
 
 async function handleMenu(sock, msg, args) {

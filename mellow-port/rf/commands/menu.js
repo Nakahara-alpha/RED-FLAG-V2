@@ -74,7 +74,6 @@ const SECTIONS = [
     ['pq', 'pq <course> [year] · pq setdir <path>', 'Send past-question PDFs', 'pq csc201 2023'],
   ]],
   ['🤖', 'AI', [
-    ['nexus', 'nexus <anything> · memory · reset', 'Your AI brain — talk naturally; sets reminders/deadlines/notes etc., fetches news & looks things up, and remembers', 'nexus remind me to call mum at 6pm', ['nx']],
     ['ai', 'ai <prompt>', 'Ask the AI anything', 'ai explain OSI layers briefly', ['ask', 'gpt']],
     ['summarize', 'summarize <n>', 'Summarize last n msgs in this chat', 'summarize 100', ['sum']],
     ['backfill', 'backfill <count> · status', 'Pull older WhatsApp messages into the cache (DMs only)', 'backfill 100', ['history']],
@@ -152,10 +151,19 @@ const SECTIONS = [
     ['room', 'room', 'Ask the ESP32 for room status', 'room'],
     ['esp', 'esp <topic> <payload>', 'Publish anything to the ESP32', 'esp fan on'],
     ['pc', 'pc lock/shutdown/screenshot/status', 'PC remote (shutdown needs confirm)', 'pc screenshot'],
+    ['nexus', 'nexus <anything> · memory · reset', 'Your AI brain — talk naturally; sets reminders/deadlines/notes etc., fetches news & looks things up, and remembers', 'nexus remind me to call mum at 6pm', ['nx']],
     ['relay', 'relay <command>', 'Relay to an external Nexus API (NEXUS_API_URL)', 'relay lights off'],
     ['menu', 'menu · help <command>', 'This menu / per-command help', 'help pomo', ['help', 'rf']],
   ]],
 ];
+
+// Commands that still work (and still answer .help) but are intentionally left
+// off the owner's menu so the visible list stays exactly the agreed frame.
+const HIDDEN_FROM_MENU = new Set(['p', 'gif', 'backfill', 'news', 'update', 'relay']);
+// Menu-only wording where the help text needs to stay more descriptive.
+const MENU_DESC = new Map([
+  ['nexus', 'Relay to the Nexus API'],
+]);
 
 // name/alias → help entry
 const HELP = new Map();
@@ -191,10 +199,12 @@ function buildMenuParts() {
   const header = `╭━━〔 🚩 *𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2* 〕━━╮\n┃ up ${fmtDuration(process.uptime() * 1000)} · prefix *${p}*`;
   const lines = [];
   for (const [emoji, title, items] of SECTIONS) {
+    const visible = items.filter(([name]) => !HIDDEN_FROM_MENU.has(name));
+    if (!visible.length) continue;
     lines.push('', `${emoji} *${title}*`);
-    items.forEach(([name, , desc], i) => {
-      const bar = i === items.length - 1 ? '┗' : '┣';
-      lines.push(`${bar} \`${p}${name}\` — ${desc}`);
+    visible.forEach(([name, , desc], i) => {
+      const bar = i === visible.length - 1 ? '┗' : '┣';
+      lines.push(`${bar} \`${p}${name}\` — ${MENU_DESC.get(name) || desc}`);
     });
   }
   lines.push('', '╰━━━━━━━━━━━━━━━━━━╯', `💡 *${p}help <command>* for usage + example`);
@@ -210,17 +220,18 @@ async function sendMenu(sock, msg, parts) {
   try { banner = fs.readFileSync(bannerPath); } catch { return reply(sock, msg, parts.text); }
 
   // Image captions are capped at 1024 characters. A full menu will not fit,
-  // so the image carries the header and the sections follow as one text.
+  // so send the image on its own and then the complete menu as one text
+  // message - the visible menu stays exactly one block, not header + body.
   if (parts.text.length <= CAPTION_LIMIT) {
     const sent = await reply(sock, msg, { image: banner, caption: parts.text });
     if (!sent) await reply(sock, msg, parts.text);
     return;
   }
 
-  const sent = await reply(sock, msg, { image: banner, caption: parts.header });
+  const sent = await reply(sock, msg, { image: banner });
   if (!sent) return reply(sock, msg, parts.text);
-  const bodySent = await reply(sock, msg, parts.body.replace(/^\n+/, ''));
-  if (!bodySent) await reply(sock, msg, parts.text);
+  const textSent = await reply(sock, msg, parts.text);
+  if (!textSent) await reply(sock, msg, parts.text);
 }
 
 async function handleMenu(sock, msg, args) {
