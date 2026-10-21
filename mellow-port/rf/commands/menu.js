@@ -21,7 +21,8 @@ function findBanner() {
   }
   return null;
 }
-const CAPTION_LIMIT = 900; // WhatsApp image captions cap at 1024 characters
+// The owner's reference menu is ONE message: banner image + the complete menu
+// caption. Do not split the header from the sections.
 
 // [name, usage, description, example, aliases?]
 const SECTIONS = [
@@ -219,19 +220,10 @@ async function sendMenu(sock, msg, parts) {
   let banner;
   try { banner = fs.readFileSync(bannerPath); } catch { return reply(sock, msg, parts.text); }
 
-  // Image captions are capped at 1024 characters. A full menu will not fit,
-  // so send the image on its own and then the complete menu as one text
-  // message - the visible menu stays exactly one block, not header + body.
-  if (parts.text.length <= CAPTION_LIMIT) {
-    const sent = await reply(sock, msg, { image: banner, caption: parts.text });
-    if (!sent) await reply(sock, msg, parts.text);
-    return;
-  }
-
-  const sent = await reply(sock, msg, { image: banner });
-  if (!sent) return reply(sock, msg, parts.text);
-  const textSent = await reply(sock, msg, parts.text);
-  if (!textSent) await reply(sock, msg, parts.text);
+  // One message, exactly like the reference: banner image + the complete menu
+  // as its caption. If the image send fails, fall back to the full text.
+  const sent = await reply(sock, msg, { image: banner, caption: parts.text });
+  if (!sent) await reply(sock, msg, parts.text);
 }
 
 async function handleMenu(sock, msg, args) {

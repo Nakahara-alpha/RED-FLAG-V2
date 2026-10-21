@@ -776,15 +776,16 @@ the lyrics command sent TWO messages, antidelete still dead).**
   still answer .help, but are intentionally hidden from the visible list. The
   body is rendered as one block and compared line-for-line against the pasted
   menu in the rig.
-  (3) MENU IMAGE DELIVERY: because WhatsApp caps image captions at 1,024 chars,
-  the long menu is now sent as img.jpg first, then the complete menu as one text
-  message (instead of splitting header and sections across messages). A short
-  menu still goes as one image+caption; a missing image falls back to text.
+  (3) MENU IMAGE DELIVERY: .menu sends img.jpg and the complete menu TOGETHER
+  in one image+caption message, exactly like the owner's reference - the header,
+  sections and footer are never split into separate messages. A missing image
+  falls back to the full text menu.
   Rig: contact 14/14 (one-match send, ambiguous refusal, unknown refusal,
   empty-recipient refusal, LID handling, name-preserving update), menu exact
-  comparison all true (image 70,273 B; no p/gif in list; .help p works),
+  comparison all true (one image+caption message, image 70,273 B; no p/gif in
+  list; .help p works),
   nx-prompt all green (incl. list_contacts owner wall and contact rule),
-  sm 11/11, run-command 11/11, syntax checks pass. Zip rebuilt: 201,151 B
+  sm 11/11, run-command 11/11, syntax checks pass. Zip rebuilt: 201,068 B
   (36 entries, 26 product files incl. rf/data/img.jpg).
   NOT YET DEPLOYED - upload mellow-port/nexus-powerpack.zip through the panel,
   extract into /home/container/mellow-md/, restart, then live-verify .menu
