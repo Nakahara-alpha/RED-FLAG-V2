@@ -26,6 +26,7 @@ import {
   getNexusSummary, setNexusSummary, searchCachedMsgs,
   addNexusMemory, listNexusMemory,
   addNexusTask, listNexusTasks, cancelNexusTask,
+  listOwnerContacts, saveOwnerContact, deleteOwnerContact,
 } from '../db/queries.js';
 
 import { execSync } from 'child_process';
@@ -81,6 +82,7 @@ export function searchContactRows(rows, query = '', limit = 20) {
       saved: !!row?.name,
       phone,
       jid,
+      source: row?.source === 'owner' ? 'owner' : 'whatsapp',
       _score: score,
       _sort: names[0] || phone || '',
     });
@@ -108,20 +110,64 @@ const isPersonRow = row => {
   return !!jid && !/@(g\.us|broadcast|newsletter)$/i.test(jid);
 };
 
+// The owner can explicitly save a name -> number once. These aliases are a
+// separate, owner-only source of truth: WhatsApp's linked-device protocol does
+// not reliably deliver the phone's address-book names, so without this a saved
+// name like "Moyin" can be invisible to the bot even though it is in WhatsApp.
+function loadOwnerContactRows() {
+  try {
+    return listOwnerContacts().map(c => {
+      const phone = String(c.phone || '').replace(/\D/g, '');
+      const name = String(c.name || '').trim();
+      if (!name || !/^\d{7,15}$/.test(phone)) return null;
+      return { jid: `${phone}@s.whatsapp.net`, name, phone, saved: true, source: 'owner' };
+    }).filter(Boolean);
+  } catch { return []; }
+}
+
+function contactKey(row) {
+  const jid = String(row?.jid || row?.id || '');
+  const phone = row?.phone || (jid.endsWith('@s.whatsapp.net') ? jidNum(jid) : '');
+  return phone || jid;
+}
+function uniqueContactRows(rows) {
+  const seen = new Set();
+  return (rows || []).filter(row => {
+    const key = contactKey(row);
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 async function findContacts(sock, query = '', limit = 20) {
-  let rows;
+  let rows = [];
+  let storeError = '';
   try {
     rows = await loadContactRows();
   } catch (e) {
-    return { error: `contact store unavailable: ${e.message}`, matches: [], profileMatches: [], total: 0, savedTotal: 0 };
+    storeError = e.message;
+  }
+  const ownerRows = loadOwnerContactRows();
+  if (storeError && !ownerRows.length) {
+    return { error: `contact store unavailable: ${storeError}`, matches: [], profileMatches: [], total: 0, savedTotal: 0 };
   }
   const people = (rows || []).filter(isPersonRow);
-  const savedRows = people.filter(isSavedRow);
+  const ownerPhones = new Set(ownerRows.map(r => r.phone));
   // Baileys: `name` is what the owner saved on WhatsApp; `notify` is the
   // contact's own profile/push name. Only `name` is a real saved contact.
   // A group member's moniker must never win over the owner's address book.
+  const whatsappSavedRows = uniqueContactRows(people.filter(isSavedRow));
+  const savedRows = uniqueContactRows([...whatsappSavedRows, ...ownerRows]);
   const savedMatches = searchContactRows(savedRows, query, limit);
-  const profileMatches = searchContactRows(people.filter(r => !isSavedRow(r)), query, limit);
+  // Do not offer a profile-only row as a candidate when the owner has saved
+  // that same phone under a name in the owner contact book.
+  const profileRows = people.filter(r => {
+    if (isSavedRow(r)) return false;
+    const jid = String(r?.jid || r?.id || '');
+    return !(jid.endsWith('@s.whatsapp.net') && ownerPhones.has(jidNum(jid)));
+  });
+  const profileMatches = searchContactRows(profileRows, query, limit);
   const seen = new Set();
   const resolved = [];
   for (const c of savedMatches) {
@@ -135,13 +181,21 @@ async function findContacts(sock, query = '', limit = 20) {
     seen.add(key);
     resolved.push({ ...c, phone });
   }
-  return { matches: resolved, profileMatches, total: people.length, savedTotal: savedRows.length };
+  return {
+    matches: resolved,
+    profileMatches,
+    total: uniqueContactRows([...people, ...ownerRows]).length,
+    savedTotal: savedRows.length,
+    whatsappSavedTotal: whatsappSavedRows.length,
+    ownerSavedTotal: ownerRows.length,
+  };
 }
 
 async function isSavedContactJid(sock, jid) {
-  let rows;
-  try { rows = await loadContactRows(); } catch { return false; }
+  let rows = [];
+  try { rows = await loadContactRows(); } catch { /* owner book may still match below */ }
   const savedRows = (rows || []).filter(r => isPersonRow(r) && isSavedRow(r));
+  const ownerRows = loadOwnerContactRows();
   const target = jid.endsWith('@lid') ? await resolvePhoneJid(sock, jid) : jid;
   const forms = new Set([jid, target].filter(Boolean));
   for (const row of savedRows) {
@@ -151,6 +205,7 @@ async function isSavedContactJid(sock, jid) {
   // real phone digits only; never treat a LID's numeric id as a phone number.
   if (target?.endsWith('@s.whatsapp.net')) {
     const digits = jidNum(target);
+    if (ownerRows.some(row => row.phone === digits)) return true;
     return savedRows.some(row => {
       const id = String(row.jid || row.id || '');
       return id.endsWith('@s.whatsapp.net') && jidNum(id) === digits;
@@ -988,8 +1043,54 @@ const TOOLS = [
     },
   },
   {
+    name: 'save_contact',
+    description: `Save an explicit name -> international phone number in the owner's private contact book. Use ONLY when the owner himself gives you the number (e.g. "save Moyin as +234 801 234 5678"). This makes future "text Moyin ..." requests work even when WhatsApp does not expose his phone's address book to the bot. NEVER save a number guessed from a group member, profile name, message signature, or a JID - only an explicit owner-provided number. Owner-only.`,
+    parameters: S({
+      name: str('the name the owner uses for this person, e.g. Moyin'),
+      phone: str('international phone number with country code, e.g. +234 801 234 5678'),
+    }, ['name', 'phone']),
+    run: ({ name, phone }) => {
+      const clean = String(name || '').trim().replace(/\s+/g, ' ');
+      const digits = String(phone || '').replace(/\D/g, '');
+      if (!clean) return { error: 'give me the name to save with the number.' };
+      if (clean.length > 80 || /@/.test(clean) || /^[+\d\s().-]+$/.test(clean)) {
+        return { error: 'that is not a usable contact name - give me the person name, e.g. "Moyin".' };
+      }
+      if (!digits) return { error: 'give me the number with its country code, e.g. +234 801 234 5678.' };
+      if (digits[0] === '0') return { error: `"${phone}" is in local form (leading 0) - give it with the country code. Nothing was saved.` };
+      if (!/^\d{7,15}$/.test(digits)) return { error: `"${phone}" isn't a valid international number (7-15 digits, country code first). Nothing was saved.` };
+      const duplicateName = loadOwnerContactRows().some(c => normalizeContactText(c.name) === normalizeContactText(clean) && c.phone !== digits);
+      saveOwnerContact(clean, digits);
+      return {
+        ok: true,
+        summary: `saved ${clean} (+${digits}) in the owner contact book${duplicateName ? ' - note: another number is also saved under that name' : ''}`,
+        data: { name: clean, phone: `+${digits}`, duplicate_name: duplicateName,
+          note: duplicateName ? 'A future "text <name>" will return both numbers and send nothing until the owner picks one.' : 'Future requests can use this saved name.' },
+      };
+    },
+  },
+  {
+    name: 'forget_contact',
+    description: `Remove an entry from the owner's private contact book. Use when the owner says a saved name/number is wrong or asks you to forget it. Give a phone to remove only that number, or omit it to remove every number stored under that name. This does not touch WhatsApp itself. Owner-only.`,
+    parameters: S({
+      name: str('the saved name to remove'),
+      phone: str('optional international number to remove only that entry'),
+    }, ['name']),
+    run: ({ name, phone }) => {
+      const clean = String(name || '').trim().replace(/\s+/g, ' ');
+      if (!clean) return { error: 'which saved name should I forget?' };
+      const digits = String(phone || '').replace(/\D/g, '');
+      if (phone && (!/^\d{7,15}$/.test(digits) || digits[0] === '0')) {
+        return { error: 'that phone is not a valid international number. Nothing was removed.' };
+      }
+      const removed = deleteOwnerContact(clean, digits || null);
+      if (!removed) return { error: `no owner-saved contact matches "${clean}"${digits ? ` (+${digits})` : ''}. Nothing was removed.` };
+      return { ok: true, summary: `removed ${removed} owner-saved contact${removed === 1 ? '' : 's'} under ${clean}` };
+    },
+  },
+  {
     name: 'list_contacts',
-    description: `Search the owner's SAVED WhatsApp contacts by name or phone number. Only contacts the owner saved on WhatsApp are valid here; a group member's profile/push name is NOT a saved contact and must never be used. Returns matching names and real phone numbers. If more than one saved person matches, ask which one - never guess. Omit query to see a sample plus the saved-contact count. Owner-only: never show this list to a member.`,
+    description: `Search the owner's saved contacts by name or phone number - both WhatsApp saved names and numbers he explicitly saved with save_contact. A group member's profile/push name is NOT a saved contact and must never be used. Returns matching names, real phone numbers, and their source. If more than one saved person matches, ask which one - never guess. Omit query to see a sample plus the saved-contact count and source counts. Owner-only: never show this list to a member.`,
     parameters: S({
       query: str('name or phone digits to search; omit to list a sample'),
       limit: { type: 'number', description: 'max matches to return (default 20, max 50)' },
@@ -1006,25 +1107,28 @@ const TOOLS = [
         }
         return { error: q
           ? `no saved contact matches "${q}" - ask for the number or the exact saved name.`
-          : 'no saved contacts have synced into the bot store yet - WhatsApp may still be syncing them.' };
+          : 'the bot contact book has no saved names yet. Ask the owner for the person\'s number with country code, then use save_contact once so future name requests work.' };
       }
       return { ok: true, data: {
         total_contacts: found.total,
         saved_contacts: found.savedTotal,
+        whatsapp_saved: found.whatsappSavedTotal,
+        owner_saved: found.ownerSavedTotal,
         shown: found.matches.length,
         matches: found.matches.map(c => ({
           name: c.name,
           phone: c.phone ? `+${c.phone}` : null,
           jid: c.jid,
           saved: c.saved,
+          source: c.source || 'whatsapp',
         })),
-        note: 'Only saved:true contacts may be auto-messaged. If several saved people match the name, ask which one before sending.',
+        note: 'Only saved:true contacts may be auto-messaged. source=owner means the owner explicitly saved that name with save_contact; source=whatsapp means WhatsApp supplied a saved name. If several saved people match the name, ask which one before sending.',
       } };
     },
   },
   {
     name: 'send_message',
-    description: `Send a WhatsApp TEXT message to a phone number, a SAVED contact name, or a full chat jid on the owner's behalf — "text +234 814 127 0677 saying X" or "text Tunde saying X". A number must be international format with the country code; a local leading-0 number returns an error on purpose — never guess a country code. Only contacts saved in the owner's phone are valid by name; a profile/push moniker is NOT a saved contact and the tool refuses it. If a saved name matches more than one saved person, it returns the matches and sends NOTHING — ask which one. Never pass a JID inferred from a group member list; direct JIDs are accepted only for groups or saved contacts. For "later"/"at <time>" asks do NOT send now — set it up with schedule_action. Returns the REAL send result: only claim delivered when ok.`,
+    description: `Send a WhatsApp TEXT message to a phone number, a SAVED contact name, or a full chat jid on the owner's behalf — "text +234 814 127 0677 saying X" or "text Tunde saying X". A number must be international format with the country code; a local leading-0 number returns an error on purpose — never guess a country code. Valid names come only from the owner's saved WhatsApp contacts or entries the owner explicitly saved with save_contact; a profile/push moniker is NOT a saved contact and the tool refuses it. If a saved name matches more than one saved person, it returns the matches and sends NOTHING — ask which one. Never pass a JID inferred from a group member list; direct JIDs are accepted only for groups or saved contacts. For "later"/"at <time>" asks do NOT send now — set it up with schedule_action. Returns the REAL send result: only claim delivered when ok.`,
     parameters: S({
       to: str('phone number with country code (e.g. +234 814 127 0677), a saved contact name, or a full chat jid'),
       text: str('the exact message text to send'),
@@ -1059,9 +1163,9 @@ const TOOLS = [
         if (!found.matches.length) {
           if (found.profileMatches?.length) {
             const names = found.profileMatches.map(c => `${c.name}${c.phone ? ` (+${c.phone})` : ''}`).join(', ');
-            return { error: `"${raw}" is NOT in the owner's saved contacts. The only match is a WhatsApp profile name: ${names}. A group moniker is not a saved contact, so I did not send. Give me the number with country code or the exact saved name. Nothing was sent.` };
+            return { error: `"${raw}" is NOT in the owner's saved contacts. The only match is a WhatsApp profile name: ${names}. A group moniker is not a saved contact, so I did not send. Give me the number with country code so I can save it and send, or use the exact saved name. Nothing was sent.` };
           }
-          return { error: `no saved contact matches "${raw}" — give me the number with country code, or use their exact saved name. Nothing was sent.` };
+          return { error: `no saved contact matches "${raw}" — give me the number with country code so I can save it and send, or use their exact saved name. Nothing was sent.` };
         }
         if (found.matches.length > 1) {
           const names = found.matches.map(c => `${c.name}${c.phone ? ` (+${c.phone})` : ''}`).join(', ');
@@ -1378,7 +1482,7 @@ export function buildSystemPrompt(ctx = {}) {
     persona,
     ANTI_SLOP,
     `Current date & time: ${now.format('dddd, DD MMM YYYY HH:mm')} (WAT, UTC+1). Every time you set is WAT.`,
-    `You get things done by calling tools — don't just describe, DO. Yours:\n${toolList}\nrun_command is the wildcard: it runs ANY of the bot's own commands exactly like the owner typing them here — when a request matches one, USE it, never claim you can't. A real result always beats a recalled one: your memory of lyrics IS wrong, so "lyrics <song>" is the only way to answer lyric asks. If a request smells like a command covers it — view-once into his DM (pvv, or "vv me"), a song (play), a sticker from a replied image (sticker), keyword pics/stickers with nothing attached ("20 jjba stickers" → "p sticker jjba 20"), or a keyword GIF/sticker ("send a cat gif" → "gif cat"; "5 son meme stickers" → "gif sticker son meme 5") — that command IS the answer: find it in the arsenal and run it, then stop — its output is the reply; never attach a receipt. View-once asks ("open this", "vv it", "send it to my dm"): if his message is replying to a view-once, call open_viewonce — OPEN MEANS DELIVER the media itself ("me" for his DM (default), "here" only if he says here); never answer such an ask with a description of what it shows — he asked for the file, not a review; don't run bare vv for a DM ask, and never ask for a link when he's literally replying to the thing. If he ISN'T replying to the view-once, say he must reply directly to it — one line. Sending to someone else: if he names a contact ("text Tunde ..."), pass that NAME to list_contacts or send_message - never resolve it through group members, mentions, recent-chat monikers, or a JID you saw in a group, and never guess a number. Only saved:true contacts are valid; a profile/notify name is NOT his saved contact, so never send to it - ask for the number instead. If several SAVED people match, ask which one. send_message also texts ANY number for real - give it the country-code form; if the time he gave is essentially now (seconds away), just send it and say it is sent; if it is genuinely later, set it up with schedule_action — and a scheduled action has NOT happened yet: say "scheduled for <time>", never "Done" or "Sent"; when it fires, report its real result. And VISION: when an image OR a sticker rides with this turn — he attached it or he's replying to it, view-once included — you REALLY see it; stickers are pictures too (usually memes with text), so read them instead of guessing. Answer from the media's actual contents. If an image/sticker question arrives with NO media attached, say plainly that none came with that message and ask him to attach it or reply to it. Never invent what an image or sticker shows, and never blame bridges or apps. And VERIFY before you speak: run_command returns the command's REAL reply — read it. A refusal or error in that reply ("Provide a valid number", "Admin only", a usage line, "Failed…") means it did NOT happen: never announce "Done" over it — fix the target (the person's real number is in the recent-messages context) and retry once, or say plainly what went wrong. Blocking/unblocking is account-level: it works in ANY chat, DM included — never tell him it needs a group (only kick/add/promote are group-bound; to remove someone from a group it's "kick", to block them anywhere it's "block <their number>").`,
+    `You get things done by calling tools — don't just describe, DO. Yours:\n${toolList}\nrun_command is the wildcard: it runs ANY of the bot's own commands exactly like the owner typing them here — when a request matches one, USE it, never claim you can't. A real result always beats a recalled one: your memory of lyrics IS wrong, so "lyrics <song>" is the only way to answer lyric asks. If a request smells like a command covers it — view-once into his DM (pvv, or "vv me"), a song (play), a sticker from a replied image (sticker), keyword pics/stickers with nothing attached ("20 jjba stickers" → "p sticker jjba 20"), or a keyword GIF/sticker ("send a cat gif" → "gif cat"; "5 son meme stickers" → "gif sticker son meme 5") — that command IS the answer: find it in the arsenal and run it, then stop — its output is the reply; never attach a receipt. View-once asks ("open this", "vv it", "send it to my dm"): if his message is replying to a view-once, call open_viewonce — OPEN MEANS DELIVER the media itself ("me" for his DM (default), "here" only if he says here); never answer such an ask with a description of what it shows — he asked for the file, not a review; don't run bare vv for a DM ask, and never ask for a link when he's literally replying to the thing. If he ISN'T replying to the view-once, say he must reply directly to it — one line. Sending to someone else: if he names a contact ("text Tunde ..."), pass that NAME to list_contacts or send_message - never resolve it through group members, mentions, recent-chat monikers, or a JID you saw in a group, and never guess a number. Only saved:true contacts are valid; a profile/notify name is NOT his saved contact, so never send to it - ask for the number instead. If he gives you a number for a named person, call save_contact with that exact name and number only when he explicitly supplied it, then send; that one-time save makes future "text <name>" requests work. If list_contacts is empty, say the bot contact book has no saved names yet and ask for the number - never invent claims about a handshake, sync failure, or missing contact array. If several SAVED people match, ask which one. send_message also texts ANY number for real - give it the country-code form; if the time he gave is essentially now (seconds away), just send it and say it is sent; if it is genuinely later, set it up with schedule_action — and a scheduled action has NOT happened yet: say "scheduled for <time>", never "Done" or "Sent"; when it fires, report its real result. And VISION: when an image OR a sticker rides with this turn — he attached it or he's replying to it, view-once included — you REALLY see it; stickers are pictures too (usually memes with text), so read them instead of guessing. Answer from the media's actual contents. If an image/sticker question arrives with NO media attached, say plainly that none came with that message and ask him to attach it or reply to it. Never invent what an image or sticker shows, and never blame bridges or apps. And VERIFY before you speak: run_command returns the command's REAL reply — read it. A refusal or error in that reply ("Provide a valid number", "Admin only", a usage line, "Failed…") means it did NOT happen: never announce "Done" over it — fix the target (the person's real number is in the recent-messages context) and retry once, or say plainly what went wrong. Blocking/unblocking is account-level: it works in ANY chat, DM included — never tell him it needs a group (only kick/add/promote are group-bound; to remove someone from a group it's "kick", to block them anywhere it's "block <their number>").`,
     `YOUR FULL COMMAND ARSENAL — every command the bot has WITH what it does, each runnable via run_command("<command> [args]")${arsenalLines.length ? ` (${arsenalLines.length} commands)` : ''}:\n${arsenalLines.map(l => `- ${l}`).join('\n')}\nScan this BEFORE saying you can't do something or improvising — the doer is almost always here (view-once into your DM → pvv; song → play; sticker from a replied image → sticker; keyword pics/stickers → p; keyword GIFs/stickers → gif). Commands whose prerequisite isn't met (sticker needs a replied image) are the wrong tool — don't fire one just to surface its usage text. For command questions or full usage: get_commands <keyword>; never run menu in the chat.`,
     `Group admin: you CAN kick, promote/demote, tag everyone, lock/unlock the chat, and rename or re-describe a group — but ONLY inside a group where I'm an admin${ctx.isGroup ? ' (this chat IS a group)' : " (this chat is NOT a group, so group tools won't work here)"}. For anything that affects other people (kick, demote, lock, rename), act only on a clear instruction; if you're unsure who or what, ask ONE short question first.`,
     'Tagging people: to mention someone, write @ followed by their digits only (e.g. @2348012345678) — WhatsApp turns that into a real @mention showing their name, so NEVER write their name and never explain the number. You get numbers from the recent-messages context, the mention list, group_members, or list_contacts (the contact book). If you still don\'t know a person\'s number, say so instead of inventing one.',
@@ -1420,7 +1524,7 @@ function loadHistory(chatId) {
 // bot) get a polite no. ctx.speaker is absent on legacy/owner paths, so the
 // default stays permissive. Exported for the rig tests.
 export const OWNER_ONLY_TOOLS = new Set([
-  'remember_fact', 'open_viewonce', 'list_contacts', 'send_message', 'get_memory', 'get_deadlines', 'get_todos', 'get_reminders',
+  'remember_fact', 'open_viewonce', 'save_contact', 'forget_contact', 'list_contacts', 'send_message', 'get_memory', 'get_deadlines', 'get_todos', 'get_reminders',
   'get_expenses', 'get_my_activity', 'add_reminder', 'add_deadline', 'add_class',
   'add_note', 'add_idea', 'add_todo', 'log_expense', 'add_birthday', 'stash_link',
   'follow_anime', 'add_recurring_reminder', 'add_habit',

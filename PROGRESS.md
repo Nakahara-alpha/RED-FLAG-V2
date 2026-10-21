@@ -848,3 +848,35 @@ the lyrics command sent TWO messages, antidelete still dead).**
   NOT YET DEPLOYED - upload mellow-port/nexus-powerpack.zip, extract into
   /home/container/mellow-md/, restart once so app-state sync runs, then test
   "who's in my contacts?", "text Moyin ..." and a non-saved group moniker.
+
+- Round 10.8 (Oct 21, owner: "NO ITS D NEW BUILD BRUH" after NEXUS still saw
+  zero saved contacts): the app-state replay is running, but WhatsApp's
+  linked-device protocol does not reliably send the primary phone's
+  address-book names to Baileys at all - it often sends only profile/push names.
+  This is an upstream limitation (WhiskeySockets/Baileys #2619), not an
+  exception or a failed handshake, and no restart can conjure data the protocol
+  did not deliver. NEXUS must stop inventing protocol explanations.
+  (1) OWNER CONTACT BOOK: new `owner_contacts` table + `save_contact` /
+  `forget_contact` owner-only tools. When the owner explicitly supplies a
+  number ("save Moyin as +234..."), NEXUS stores that exact name -> number once;
+  `findContacts` and `isSavedContactJid` merge these aliases with WhatsApp saved
+  names, so later "text Moyin ..." works. Aliases are source-labelled `owner`;
+  a same-number profile moniker is masked; same-name different-number aliases
+  remain ambiguous and send nothing until the owner chooses. `list_contacts`
+  returns whatsapp_saved/owner_saved counts. `save_contact` rejects local
+  leading-0, short, JID-like names, and never accepts inferred numbers.
+  (2) PROMPT: NEXUS is told to save a number only when the owner explicitly
+  gives it, use the saved name thereafter, and say plainly that the bot contact
+  book has no saved names instead of inventing "handshake/contact array" claims.
+  (3) REFUSALS: unknown/profile-only recipients now tell the owner to give the
+  number so it can be saved and used; profile monikers remain refused and
+  direct JIDs remain saved-only.
+  Rig: contact 31/31 (owner alias save/list/send, direct JID, profile mask,
+  duplicate-name ambiguity, forget, local/short rejection), contact-sync 5/5,
+  nx-prompt all green (save_contact tool + no-fake-sync rule), sm 11/11,
+  run-command 11/11, menu exact green, syntax checks pass. Zip rebuilt: 205,437 B
+  (37 entries, 27 product files incl. rf/data/img.jpg and rf/lib/contact-sync.js).
+  NOT YET DEPLOYED - upload mellow-port/nexus-powerpack.zip through the panel,
+  extract into /home/container/mellow-md/, restart, then say "save Moyin as
+  +234..." once and test "text Moyin ..."; confirm a non-saved group moniker is
+  still refused with nothing sent.

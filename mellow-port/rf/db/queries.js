@@ -663,3 +663,30 @@ export function listNexusTasks(limit = 20) {
 export function cancelNexusTask(id) {
   return getDb().prepare("UPDATE nexus_tasks SET status='cancelled' WHERE id=? AND status='pending'").run(id).changes;
 }
+
+// -- Owner-approved contact aliases -------------------------------------------------------
+// WhatsApp does not reliably expose the primary phone's address-book names to a
+// linked device. These rows let the owner explicitly save a name -> international
+// number once; NEXUS may then use that name. They are deliberately separate from
+// WhatsApp profile names, which are never valid recipients on their own.
+export function saveOwnerContact(name, phone) {
+  const db = getDb();
+  const now = Date.now();
+  const existing = db.prepare('SELECT id FROM owner_contacts WHERE name=? COLLATE NOCASE AND phone=?').get(name, phone);
+  if (existing) {
+    db.prepare('UPDATE owner_contacts SET name=?, updated_at=? WHERE id=?').run(name, now, existing.id);
+    return existing.id;
+  }
+  return db.prepare('INSERT INTO owner_contacts (name,phone,created_at,updated_at) VALUES (?,?,?,?)')
+    .run(name, phone, now, now).lastInsertRowid;
+}
+export function listOwnerContacts() {
+  return getDb().prepare('SELECT id,name,phone,created_at,updated_at FROM owner_contacts ORDER BY name COLLATE NOCASE, id').all();
+}
+export function deleteOwnerContact(name, phone = null) {
+  const db = getDb();
+  if (phone) {
+    return db.prepare('DELETE FROM owner_contacts WHERE name=? COLLATE NOCASE AND phone=?').run(name, phone).changes;
+  }
+  return db.prepare('DELETE FROM owner_contacts WHERE name=? COLLATE NOCASE').run(name).changes;
+}

@@ -270,3 +270,19 @@ CREATE TABLE IF NOT EXISTS nexus_tasks (
   fired_at    INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_nexus_tasks_due ON nexus_tasks(status, run_at);
+
+-- Owner-approved contact aliases. WhatsApp does not reliably expose the phone's
+-- saved address-book names to linked devices, so the owner can save a name ->
+-- international number once; NEXUS treats it as a saved recipient. Profile
+-- names are still never eligible.
+CREATE TABLE IF NOT EXISTS owner_contacts (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT NOT NULL,
+  phone      TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_owner_contacts_name_phone
+  ON owner_contacts(name COLLATE NOCASE, phone);
+CREATE INDEX IF NOT EXISTS idx_owner_contacts_name
+  ON owner_contacts(name COLLATE NOCASE);
