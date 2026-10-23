@@ -3,8 +3,8 @@
 // so this runs every time Mellow connects — including after a reconnect, which
 // creates a fresh socket.
 import { setSock, startScheduler } from "./scheduler.js";
-import { getText, contentTypeOf, senderPhoneJid, resolvePhoneJid } from "../lib/helpers.js";
-import { cacheMsg } from "../db/queries.js";
+import { getText, contentTypeOf, senderPhoneJid, resolvePhoneJid, wat } from "../lib/helpers.js";
+import { cacheMsg, bumpStat } from "../db/queries.js";
 import { attachHistorySync } from "./history.js";
 import { syncSavedContacts } from "../lib/contact-sync.js";
 import { checkAntiword } from "./antiword.js";
@@ -63,6 +63,11 @@ export async function attachRf(sock) {
           from_me: m.key.fromMe ? 1 : 0,
           ts: tsSec > 0 ? tsSec * 1000 : Date.now(),
         });
+        // Group activity: count live, non-owner text messages once. Replayed
+        // history ("append") is skipped so a reconnect cannot double-count.
+        if (ev?.type === "notify" && sender && !m.key.fromMe && m.key.remoteJid.endsWith("@g.us")) {
+          bumpStat(m.key.remoteJid, sender, wat().hour());
+        }
       } catch { /* caching must never break the socket */ }
     }
   });

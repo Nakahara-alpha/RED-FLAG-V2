@@ -237,6 +237,12 @@ export async function handleAiControl(sock, msg, args = []) {
 }
 
 async function handleAi(sock, msg, args, mellow) {
+  // `.ai` is the owner's shortcut/status control. Sudo'd helpers still have
+  // NEXUS through normal messages and `.nexus`, but cannot inspect or switch
+  // the AI provider/model through this command.
+  if (!isOwnerMsg(msg, sock)) {
+    return reply(sock, msg, "🔒 `.ai` is owner-only. NEXUS still answers normal messages.");
+  }
   const sub = String(args[0] || '').toLowerCase();
   if (!args.length) return reply(sock, msg, aiStatusText());
   if (['status', 'list', 'models', 'reset', 'provider', 'use', 'model'].includes(sub)) {

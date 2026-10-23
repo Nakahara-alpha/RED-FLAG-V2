@@ -951,13 +951,36 @@ the lyrics command sent TWO messages, antidelete still dead).**
   captioned to img.jpg"): rebuilt `rf/commands/menu.js` to the owner's exact
   4,057-character frame - same header, section order, icons, bars, spacing,
   dynamic uptime/prefix and footer. The visible list now matches the paste:
-  `.everyone` is shown (backed by the existing tagall alias), and menu-only
-  wording covers antidelete/airing/track/everyone/nexus. Extras remain fully
-  functional and still answer `.help` but are hidden from the visible frame:
+  `.everyone` is shown as a real command (round 10.12 adds the missing group
+  commands), and menu-only wording covers antidelete/airing/track/everyone/
+  nexus. Extras remain fully functional and still answer `.help` but are hidden
+  from the visible frame:
   p/gif/backfill/news/update/relay/play/tag/public/block/reset/relink/anime/
   aimodel. Banner lookup now checks `mellow-md/img.jpg`, the container root
   `img.jpg`, then packaged `rf/data/img.jpg`; `.menu` sends one image+caption,
   with a banner + full-text fallback only if WhatsApp rejects the long caption.
   Rig: exact full-string compare (normalized 1m uptime) PASS, single
   image+caption command PASS, menu brand/aimodel help PASS, syntax PASS.
-  Zip rebuilt: 231,802 B. NOT YET DEPLOYED.
+  Intermediate zip: 231,802 B; superseded by round 10.12. NOT YET DEPLOYED.
+
+- Round 10.12 (Oct 23, owner: "if i sudo someone hope the .ai and shii is part
+  of what they cant touch" + "hope d name on d menu isnt mellowmd"): (1) added
+  AI setup/status to the sudo wall: `ai`, `ask`, `gpt`, `aimodel`, `model`,
+  `setmodel`, `aiprovider`, `provider` are now in `SUDO_BLOCKED`; `.ai` also
+  has an internal owner check, so a sudo gets `That one's owner-only.` at the
+  handler gate and cannot inspect/switch the provider or model even if called
+  through NEXUS's run_command. Normal NEXUS messages and `.nexus` remain
+  available to sudo. `.aimodel` remains hard owner-only. (2) made the menu's
+  group commands real instead of decorative: added `rf/commands/group-admin.js`
+  and wrappers for `.everyone` (alias tagall), `.tagnotadmin`, `.warns`,
+  `.resetwarn`, `.stats`, `.poll`. `.warns` combines Mellow's stock warning
+  count with the RF antiword count; `.resetwarn` clears both; `.stats` reads
+  live group message stats (rfhooks now bumps stats on notify only, never
+  replay history); `.poll` sends a native WhatsApp poll. (3) menu header stays
+  the exact `𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2` frame; "Mellow-MD" remains only the internal
+  install folder/package name and is never printed in the menu or bot messages.
+  Rig: sudo AI wall PASS, group admin compatibility PASS, exact menu full-string
+  PASS, menu brand/aimodel help PASS, syntax PASS. Zip rebuilt: 236,802 B
+  (48 entries = 46 product files + container-index.js + manifest); SHA256
+  `370F7B9BA3E22169B89C9E6D412F08CBA5AED10CE6DE2E01EB93D267CC6EBBD9`.
+  NOT YET DEPLOYED.

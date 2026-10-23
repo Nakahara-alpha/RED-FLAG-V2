@@ -21,6 +21,9 @@ export const SUDO_BLOCKED = new Set([
   'setvar', 'delvar', 'getvar', 'allvars',
   'plugin', 'delplugin', 'edit',
   'restart', 'update', 'block', 'unblock', 'enable', 'disable', 'autostatus',
+  // AI setup / status. Sudo helpers can still talk to NEXUS normally, but the
+  // .ai shortcut and provider/model controls belong to the real owner.
+  'ai', 'ask', 'gpt', 'aimodel', 'model', 'setmodel', 'aiprovider', 'provider',
 ]);
 
 /** True when ANY of the given command names (typed name, canonical name) is owner-only for sudo'd members. */
