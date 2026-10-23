@@ -2,7 +2,15 @@
 // your data (reminders, deadlines, timetable, notes, expenses, …) via tool-calls
 // through AgentRouter, and remembers context across messages. Owner-only.
 import { askNexus, nexusReady } from '../services/nexus.js';
-import { clearNexusHistory, listNexusMemory, deleteNexusMemory, clearNexusMemory, recentMsgs } from '../db/queries.js';
+import {
+  AI_PROVIDERS, CLAUDE_MODELS, DEFAULT_CLAUDE_MODEL, aiStatus, claudeModelLabel,
+  currentClaudeModel, currentProvider, lookupClaudeModel, providerLabel,
+  providerNoKeyMessage, setAiProvider, setClaudeModel,
+} from '../services/ai-client.js';
+import {
+  GLOBAL, clearNexusHistory, listNexusMemory, deleteNexusMemory, clearNexusMemory,
+  recentMsgs, delConfig,
+} from '../db/queries.js';
 import { reply, PREFIX, getText, jidNum, groupMeta, ownerNumbers, senderPhoneJid, isOwnerMsg, resolvePhoneJid, unwrapMessage, downloadFromMsg, downloadQuoted } from '../lib/helpers.js';
 
 // WhatsApp renders "@2348012345678" as a real tag ONLY if the payload also carries
@@ -131,6 +139,114 @@ export function quotedAuthorLabel(qAuthor, mineNums, lookupName) {
   return qName ? `${qName}'s message` : 'a message from another member (not the owner)';
 }
 
+// ── provider + Claude model control (owner only) ─────────────────────────────
+// `.aimodel` is the one command the owner needs: no args shows the active
+// provider/model, `provider claude` switches, and `sonnet`/`haiku`/`opus` sets
+// the Claude model (automatically switching to Claude). `.ai provider/model`
+// accepts the same subcommands because `.ai` is the menu's AI entry point.
+function aiStatusText() {
+  const s = aiStatus();
+  const model = s.provider === 'claude'
+    ? `*${s.modelLabel}* (\`${s.model}\`)`
+    : `\`${s.model}\``;
+  const keyName = s.provider === 'claude' ? 'ANTHROPIC_API_KEY' : 'GEMINI_API_KEY / GEMINI_API_KEYS';
+  const keyLine = s.ready
+    ? '✅ ready'
+    : `❌ missing — add *${keyName}* to config.env, then restart`;
+  return `🤖 *AI settings*\nProvider: *${s.providerLabel}*\nModel: ${model}\nKey: ${keyLine}\n\n` +
+    `Switch provider: *${PREFIX()}aimodel provider claude|gemini*\n` +
+    `Claude model: *${PREFIX()}aimodel sonnet|haiku|opus*\n` +
+    `Both at once: *${PREFIX()}aimodel use claude sonnet*\n` +
+    `Model list: *${PREFIX()}aimodel list*`;
+}
+
+function aiModelListText() {
+  const rows = Object.entries(CLAUDE_MODELS).map(([alias, m]) =>
+    `• \`${alias}\` → ${m.label} (\`${m.id}\`)${m.id === DEFAULT_CLAUDE_MODEL ? ' — default' : ''}`);
+  return `🤖 *Claude models*\n${rows.join('\n')}\n\n` +
+    `Providers: ${AI_PROVIDERS.map(p => `\`${p}\``).join(' · ')}\n` +
+    `Set: *${PREFIX()}aimodel <haiku|sonnet|opus>* or a full Claude API id.`;
+}
+
+async function switchAi(sock, msg, providerName, modelName = '') {
+  const provider = String(providerName || '').trim().toLowerCase();
+  if (!AI_PROVIDERS.includes(provider)) {
+    return reply(sock, msg, `Usage: *${PREFIX()}aimodel provider claude|gemini*`);
+  }
+  // Validate a model BEFORE changing the provider, so a typo can't leave the
+  // bot half-switched.
+  let model = null;
+  if (modelName && provider === 'claude') {
+    model = lookupClaudeModel(modelName);
+    if (!model) return reply(sock, msg, `⚠️ Unknown Claude model *${modelName}*. Try *haiku*, *sonnet*, *opus*, or a full \`claude-...\` API id.`);
+  }
+  setAiProvider(provider);
+  if (model) setClaudeModel(model);
+  const s = aiStatus();
+  const keyName = provider === 'claude' ? 'ANTHROPIC_API_KEY' : 'GEMINI_API_KEY / GEMINI_API_KEYS';
+  const warn = s.ready ? '' : `\n\n⚠️ *${keyName}* is not set in config.env — add it and restart before asking NEXUS anything.`;
+  return reply(sock, msg,
+    `✅ AI provider → *${s.providerLabel}*` +
+    (provider === 'claude' ? `\nModel → *${s.modelLabel}* (\`${s.model}\`)` : `\nModel → \`${s.model}\``) +
+    warn);
+}
+
+export async function handleAiControl(sock, msg, args = []) {
+  if (!isOwnerMsg(msg, sock)) {
+    return reply(sock, msg, "🔒 AI provider/model settings are owner-only. He can change them directly.");
+  }
+  const sub = String(args[0] || '').toLowerCase();
+  const rest = args.slice(1).join(' ').trim();
+
+  if (!sub || sub === 'status') return reply(sock, msg, aiStatusText());
+  if (sub === 'list' || sub === 'models') return reply(sock, msg, aiModelListText());
+  if (sub === 'reset') {
+    delConfig(GLOBAL, 'ai_provider');
+    delConfig(GLOBAL, 'ai_claude_model');
+    return reply(sock, msg, `♻️ AI settings reset to auto.\n\n${aiStatusText()}`);
+  }
+  if (sub === 'provider') {
+    if (!rest) return reply(sock, msg, `Usage: *${PREFIX()}aimodel provider claude|gemini*`);
+    const bits = rest.split(/\s+/);
+    return switchAi(sock, msg, bits[0], bits.slice(1).join(' '));
+  }
+  if (sub === 'use') {
+    const bits = rest.split(/\s+/).filter(Boolean);
+    if (!bits.length) return reply(sock, msg, `Usage: *${PREFIX()}aimodel use claude sonnet* or *${PREFIX()}aimodel use gemini*`);
+    return switchAi(sock, msg, bits[0], bits.slice(1).join(' '));
+  }
+  if (sub === 'model') {
+    const model = lookupClaudeModel(rest);
+    if (!model) return reply(sock, msg, aiModelListText());
+    setClaudeModel(model);
+    setAiProvider('claude');
+    return reply(sock, msg, `✅ Claude model → *${claudeModelLabel(model)}* (\`${model}\`).\nProvider → *Claude*.\n\n${aiStatusText()}`);
+  }
+  if (sub === 'claude' || sub === 'gemini') {
+    return switchAi(sock, msg, sub, rest);
+  }
+
+  // Friendly model aliases (also accept "sonnet 5.5" and full API ids).
+  const model = lookupClaudeModel(args.join(' ').trim());
+  if (model) {
+    setClaudeModel(model);
+    setAiProvider('claude');
+    return reply(sock, msg, `✅ Claude model → *${claudeModelLabel(model)}* (\`${model}\`).\nProvider → *Claude*.\n\n${aiStatusText()}`);
+  }
+  return reply(sock, msg, aiStatusText());
+}
+
+async function handleAi(sock, msg, args, mellow) {
+  const sub = String(args[0] || '').toLowerCase();
+  if (!args.length) return reply(sock, msg, aiStatusText());
+  if (['status', 'list', 'models', 'reset', 'provider', 'use', 'model'].includes(sub)) {
+    return handleAiControl(sock, msg, args);
+  }
+  // `.ai ask ...` is a convenience alias for a NEXUS turn.
+  if (sub === 'ask') return handleNexus(sock, msg, args.slice(1), mellow);
+  return handleNexus(sock, msg, args, mellow);
+}
+
 async function handleNexus(sock, msg, args, mellow) {
   const sub = (args[0] || '').toLowerCase();
 
@@ -169,7 +285,7 @@ async function handleNexus(sock, msg, args, mellow) {
       `*${PREFIX()}menu* for the full command list · *${PREFIX()}nexus memory* · *${PREFIX()}nexus reset*`);
   }
   if (!nexusReady()) {
-    return reply(sock, msg, '⚡ NEXUS needs a *GEMINI_API_KEY* in config.env (free at aistudio.google.com — several comma-separated keys spread the rate limit), then restart.');
+    return reply(sock, msg, providerNoKeyMessage());
   }
   try {
     const chatId = msg.key.remoteJid;
@@ -254,12 +370,14 @@ async function handleNexus(sock, msg, args, mellow) {
     return reply(sock, msg, { text: out, mentions: await resolveMentions(sock, chatId, out, mentions) });
   } catch (err) {
     console.error('[RF] nexus failed:', err);
-    return reply(sock, msg, err.message?.startsWith('⚡')
+    return reply(sock, msg, /^(?:⚡|🤖)/.test(String(err.message || ''))
       ? err.message
-      : '⚡ NEXUS hit an error — try again in a moment, or check the GEMINI_API_KEY/model.');
+      : `⚡ NEXUS hit an error — try again in a moment, or check the ${providerLabel()} key/model.`);
   }
 }
 
 export const commands = [
   { name: 'nexus', aliases: ['nx'], execute: handleNexus },
+  { name: 'ai', aliases: ['ask', 'gpt'], execute: handleAi },
+  { name: 'aimodel', aliases: ['model', 'setmodel', 'aiprovider', 'provider'], execute: handleAiControl },
 ];

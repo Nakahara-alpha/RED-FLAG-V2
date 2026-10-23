@@ -8,9 +8,10 @@ updates can't wipe them.
 The **visible bot name is `𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2`**. `rf/branding.mjs` rewrites the
 stock Mellow-MD strings that plugins can't override (connect banner, `.version`,
 `.repo`, `.play`, sticker fallbacks, error link) on boot and after a manual
-update. The `mellow-md/` folder, upstream clone URL, package name and the
-`mellow` argument passed to plugins stay unchanged — those are plumbing, not
-branding, and renaming them would break updates.
+update. It also scrubs the old product wording from every outgoing text/caption
+as a safety net, leaving URLs untouched. The `mellow-md/` folder, upstream clone
+URL, package name and the `mellow` argument passed to plugins stay unchanged —
+those are plumbing, not branding, and renaming them would break updates.
 
 ## Model (no fork, no auto-update, you pull updates manually)
 
@@ -22,6 +23,27 @@ branding, and renaming them would break updates.
     wake word** (only the message handler sees non-command messages). These are
     stamped into `index.js` and `lib/handlers.js` by `rf/patch.mjs` — never
     committed, re-applied every boot, stripped before every pull.
+
+## AI providers
+
+NEXUS can run on **Gemini** or **Claude** (Anthropic Messages API). Groq remains
+voice-note transcription only.
+
+- Add `ANTHROPIC_API_KEY` to the bot's `config.env` (or the panel env).
+- With a Claude key present and no explicit choice saved, NEXUS auto-selects
+  **Claude Sonnet 5.5**. Otherwise it uses Gemini.
+- Owner command: `.aimodel` (aliases `.model`, `.provider`).
+  - `.aimodel` — show provider/model/key status
+  - `.aimodel provider claude` / `.aimodel provider gemini`
+  - `.aimodel sonnet|haiku|opus` — pick a Claude model (auto-switches to Claude)
+  - `.aimodel use claude opus` — set both at once
+  - `.aimodel list` — model ids
+  - `.aimodel reset` — clear the saved provider/model and auto-detect again
+- Optional keys: `AI_PROVIDER=claude|gemini`, `CLAUDE_MODEL=claude-sonnet-5-5`,
+  `CLAUDE_EFFORT=low|medium|high|xhigh|max` (default `medium`),
+  `CLAUDE_MAX_TOKENS` (default `8192`), `CLAUDE_TIMEOUT_MS` (default `90000`).
+- `.ai` (aliases `.ask`, `.gpt`) still asks NEXUS; `.ai provider ...`,
+  `.ai model ...` and `.ai use ...` share the owner-only settings above.
 
 ## Install (on the Mellow host)
 

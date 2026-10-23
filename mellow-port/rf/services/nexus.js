@@ -16,7 +16,10 @@ import { nextOccurrence } from '../commands/productivity.js';
 import { fetchHeadlines } from '../commands/news.js';
 import { searchCommands } from '../commands/menu.js';
 import { airingBetween } from '../services/anime.js';
-import { geminiComplete, geminiReady } from './ai-client.js';
+import {
+  aiChat, claudeComplete, claudeReady, currentClaudeModel, currentProvider,
+  geminiComplete, geminiReady, providerLabel, providerNoKeyMessage,
+} from './ai-client.js';
 import {
   addReminder, addDeadline, addTimetable, addNote, addIdea, addTodo, addExpense,
   addBirthday, addReadLater, addTrackedAnime, addRecurring, addHabit,
@@ -235,10 +238,9 @@ const DOW = { monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, satur
 const isoToday = () => (wat().day() === 0 ? 7 : wat().day());
 
 // Tool-calling rounds (model reasons, calls a tool, reasons again) legitimately
-// take longer than a one-shot chat — especially on a "thinking" model like
-// gemini-3.8-flash. Give each agent step a roomier deadline than the default
-// AI_TIMEOUT_MS so a working request isn't aborted mid-thought. Override with
-// NEXUS_TIMEOUT_MS in config.env.
+// take longer than a one-shot chat — especially on a "thinking" model. Give each
+// agent step a roomier deadline than the default AI_TIMEOUT_MS so a working
+// request isn't aborted mid-thought. Override with NEXUS_TIMEOUT_MS in config.env.
 const NEXUS_TIMEOUT_MS = parseInt(process.env.NEXUS_TIMEOUT_MS, 10) || 60000;
 
 function normHM(s) {
@@ -1495,7 +1497,9 @@ export function buildSystemPrompt(ctx = {}) {
   ].filter(Boolean).join('\n\n');
 }
 
-export function nexusReady() { return geminiReady(); }
+export function nexusReady() {
+  return currentProvider() === 'claude' ? claudeReady() : geminiReady();
+}
 
 // Load recent history but keep it CHEAP: cap to the last few turns AND a rough
 // character budget so a long conversation doesn't balloon every request's token
@@ -1570,6 +1574,17 @@ const GEMINI_TOOL_DECLS = [{
     return decl;
   }),
 }];
+
+// Claude's native tool schema is plain JSON Schema (lowercase types), which is
+// exactly what our TOOLS array already stores. No-arg tools still need an empty
+// object schema in the Anthropic API.
+const CLAUDE_TOOL_DECLS = TOOLS.map(t => ({
+  name: t.name,
+  description: t.description,
+  input_schema: t.parameters?.properties
+    ? t.parameters
+    : { type: 'object', properties: {} },
+}));
 
 // ── anti-bluff guard ─────────────────────────────────────────────────────────
 // The worst failure NEXUS has shown: asserting done-deals it never did —
@@ -1661,13 +1676,134 @@ export function buildUserParts(userText, image) {
   return parts;
 }
 
-// Gemini native function-calling agent loop.
+// Convert the Gemini-shaped user parts (text + inline_data) into Anthropic
+// content blocks. Exported for the rig tests.
+export function toClaudeUserBlocks(userParts) {
+  const blocks = [];
+  for (const p of userParts || []) {
+    if (p?.text !== undefined) blocks.push({ type: 'text', text: String(p.text) });
+    if (p?.inline_data?.data) {
+      blocks.push({
+        type: 'image',
+        source: {
+          type: 'base64',
+          media_type: p.inline_data.mime_type || 'image/jpeg',
+          data: p.inline_data.data,
+        },
+      });
+    }
+  }
+  if (!blocks.length) blocks.push({ type: 'text', text: '' });
+  return blocks;
+}
+
+// ── provider-neutral tool-calling agent loop ────────────────────────────────
+// Both providers expose the same tiny adapter shape (complete / addToolResults /
+// addUserText), so the anti-bluff and language-law checks stay identical no
+// matter whether NEXUS is on Gemini or Claude.
 const NEXUS_ROUNDS = 8;
-async function runGeminiAgent(system, history, userParts, ctx) {
+
+function geminiAgent(system, history, userParts) {
   const contents = [
     ...history.map(h => ({ role: h.role === 'assistant' ? 'model' : 'user', parts: [{ text: h.content }] })),
     { role: 'user', parts: Array.isArray(userParts) ? userParts : [{ text: String(userParts || '') }] },
   ];
+  return {
+    async complete({ tools }) {
+      const opts = { tools: tools ? GEMINI_TOOL_DECLS : undefined, systemInstruction: system, timeoutMs: NEXUS_TIMEOUT_MS };
+      let content = await geminiComplete(contents, opts);
+      if (!content?.parts?.length) content = await geminiComplete(contents, opts);   // one retry on an empty candidate
+      contents.push(content);
+      return {
+        text: (content.parts || []).filter(p => p.text && !p.thought).map(p => p.text).join('').trim(),
+        calls: (content.parts || []).filter(p => p.functionCall).map(p => ({
+          id: null,
+          name: p.functionCall.name,
+          args: p.functionCall.args || {},
+        })),
+      };
+    },
+    addToolResults(results) {
+      // Gemini 3 dropped the old `function` role — tool results go back as
+      // `user` (the valid roles are SYSTEM/USER/MODEL/…; `function`/`tool` 400).
+      contents.push({
+        role: 'user',
+        parts: results.map(r => ({
+          functionResponse: {
+            name: r.name,
+            response: (r.result && typeof r.result === 'object') ? r.result : { result: r.result },
+          },
+        })),
+      });
+    },
+    addUserText(text) {
+      contents.push({ role: 'user', parts: [{ text: String(text) }] });
+    },
+  };
+}
+
+function claudeAgent(system, history, userParts) {
+  const messages = [
+    ...history.map(h => ({ role: h.role === 'assistant' ? 'assistant' : 'user', content: [{ type: 'text', text: h.content }] })),
+    { role: 'user', content: toClaudeUserBlocks(userParts) },
+  ];
+  return {
+    async complete({ tools }) {
+      let j = await claudeComplete(messages, {
+        tools: tools ? CLAUDE_TOOL_DECLS : undefined,
+        system,
+        model: currentClaudeModel(),
+        timeoutMs: NEXUS_TIMEOUT_MS,
+      });
+      if (!j.content?.some(b => b.type === 'text' || b.type === 'tool_use')) {
+        j = await claudeComplete(messages, {
+          tools: tools ? CLAUDE_TOOL_DECLS : undefined,
+          system,
+          model: currentClaudeModel(),
+          timeoutMs: NEXUS_TIMEOUT_MS,
+        });
+      }
+      messages.push({ role: 'assistant', content: j.content });
+      return {
+        text: (j.content || []).filter(b => b.type === 'text').map(b => b.text || '').join('').trim(),
+        calls: (j.content || []).filter(b => b.type === 'tool_use').map(b => ({
+          id: b.id,
+          name: b.name,
+          args: b.input || {},
+        })),
+      };
+    },
+    addToolResults(results) {
+      messages.push({
+        role: 'user',
+        content: results.map(r => ({
+          type: 'tool_result',
+          tool_use_id: r.id,
+          content: toolResultText(r.result),
+        })),
+      });
+    },
+    addUserText(text) {
+      messages.push({ role: 'user', content: [{ type: 'text', text: String(text) }] });
+    },
+  };
+}
+
+function toolResultText(result) {
+  let text;
+  try {
+    text = typeof result === 'string' ? result : JSON.stringify(result ?? { ok: true });
+  } catch {
+    text = String(result);
+  }
+  if (!text) text = '{"ok":true}';
+  return text.length > 20000 ? `${text.slice(0, 20000)}…(truncated)` : text;
+}
+
+async function runAgent(system, history, userParts, ctx) {
+  const agent = currentProvider() === 'claude'
+    ? claudeAgent(system, history, userParts)
+    : geminiAgent(system, history, userParts);
   const actions = [];
   const askedText = Array.isArray(userParts)
     ? userParts.filter(p => p.text).map(p => p.text).join(' ')
@@ -1685,31 +1821,26 @@ async function runGeminiAgent(system, history, userParts, ctx) {
     // On the FINAL round the tools are withdrawn so the model MUST answer in text —
     // otherwise tool-hungry turns burn every round and the user gets a non-answer
     // (that empty turn is what produced the frequent "didn't get a response" line).
-    const opts = { tools: lastRound ? undefined : GEMINI_TOOL_DECLS, systemInstruction: system, timeoutMs: NEXUS_TIMEOUT_MS };
-    let content;
+    let turn;
     try {
-      content = await geminiComplete(contents, opts);
-      if (!content?.parts?.length) content = await geminiComplete(contents, opts);   // one retry on an empty candidate
+      turn = await agent.complete({ tools: !lastRound });
     } catch (e) {
       loopErr = e;
       console.error('[RF] NEXUS mid-loop failure:', e.message);
       break;                                // rescue chain below decides the reply
     }
-    contents.push(content);
-    const text = (content.parts || []).filter(p => p.text && !p.thought).map(p => p.text).join('').trim();
+    const text = turn.text;
     if (text) lastText = text;
-    const calls = (content.parts || []).filter(p => p.functionCall).map(p => p.functionCall);
+    const calls = turn.calls || [];
     if (calls.length) {
-      const parts = [];
+      const results = [];
       for (const call of calls) {
         const result = await callTool(call.name, call.args, actions, ctx);
         if (!(result && result.error)) toolSuccesses++;
         if (result?.delivered) outputDelivered++;
-        parts.push({ functionResponse: { name: call.name, response: (result && typeof result === 'object') ? result : { result } } });
+        results.push({ id: call.id, name: call.name, result });
       }
-      // Gemini 3 dropped the old `function` role — tool results go back as
-      // `user` (the valid roles are SYSTEM/USER/MODEL/…; `function`/`tool` 400).
-      if (!lastRound) { contents.push({ role: 'user', parts }); continue; }
+      if (!lastRound) { agent.addToolResults(results); continue; }
       break;                                // forced round still ran tools (rare) — rescue chain decides the text
     }
     final = text;
@@ -1722,21 +1853,21 @@ async function runGeminiAgent(system, history, userParts, ctx) {
       const correction = scheduleBluff
         ? SCHEDULE_CORRECTION
         : BLUFF_CORRECTION + (lyricDump ? BLUFF_LYRICS_ADDENDUM : '');
-      contents.push({ role: 'user', parts: [{ text: correction }] });
+      agent.addUserText(correction);
       continue;
     }
     // Pidgin law — one replay in clean English. See the guard block above.
     if (!lastRound && pidginPasses < 1 && containsPidgin(text)) {
       pidginPasses++;
       final = '';
-      contents.push({ role: 'user', parts: [{ text: PIDGIN_CORRECTION }] });
+      agent.addUserText(PIDGIN_CORRECTION);
       continue;
     }
     break;
   }
   // Never leave the user empty-handed: the model's last real text → a plain account
   // of what WAS done → last resort. A genuine provider failure with nothing to
-  // rescue still surfaces as the usual "Gemini is failing" error.
+  // rescue still surfaces as the provider error above.
   if (!final) {
     if (loopErr && !lastText && !actions.length) throw loopErr;
     if (outputDelivered) final = '';
@@ -1756,13 +1887,11 @@ async function runGeminiAgent(system, history, userParts, ctx) {
 
 // %%ASKNEXUS%%
 /**
- * One NEXUS turn on Gemini (native function-calling). Persists the exchange and
- * returns { text, actions }.
+ * One NEXUS turn on the selected provider (Gemini or Claude native tool use).
+ * Persists the exchange and returns { text, actions }.
  */
 export async function askNexus(userText, ctx = {}) {
-  if (!nexusReady()) {
-    throw new Error('⚡ NEXUS needs a GEMINI_API_KEY in config.env.');
-  }
+  if (!nexusReady()) throw new Error(providerNoKeyMessage());
   const chatId = ctx.chatId || null;
   const system = buildSystemPrompt(ctx);
   const history = loadHistory(chatId);
@@ -1775,11 +1904,11 @@ export async function askNexus(userText, ctx = {}) {
   addNexusTurn(chatId, 'user', `${speakerTag ? `[${speakerTag}] ` : ''}${userText}${mediaTag}`);
 
   let result = null;
-  try { result = await runGeminiAgent(system, history, buildUserParts(userText, ctx.image), ctx); }
-  catch (e) { console.error('[RF] NEXUS Gemini failed:', e.message); }
+  try { result = await runAgent(system, history, buildUserParts(userText, ctx.image), ctx); }
+  catch (e) { console.error(`[RF] NEXUS ${providerLabel()} failed:`, e.message); }
   // No leading emoji — the command layer prepends the NEXUS marker, so adding one
   // here would double it.
-  if (!result) result = { text: 'Gemini is failing just now — check your keys/model and try again.', actions: [] };
+  if (!result) result = { text: `${providerLabel()} is failing just now — check your key/model and try again.`, actions: [] };
 
   if (result.text) addNexusTurn(chatId, 'assistant', result.text);
   trimNexusHistory(chatId, 400);
@@ -1797,7 +1926,7 @@ const SUMMARY_SYSTEM = `You maintain a running summary of a WhatsApp conversatio
 // Per-chat single-flight so two overlapping turns don't double-summarise.
 const _summarizing = new Set();
 async function maybeUpdateSummary(chatId) {
-  if (!chatId || !geminiReady() || _summarizing.has(chatId)) return;
+  if (!chatId || !nexusReady() || _summarizing.has(chatId)) return;
   const cur = getNexusSummary(chatId) || { summary: '', checkpoint: 0, version: 0 };
   const fresh = newNexusTurnsSince(chatId, cur.checkpoint, 200);
   if (fresh.length < SUMMARY_EVERY) return;
@@ -1808,8 +1937,7 @@ async function maybeUpdateSummary(chatId) {
       ? `NEXUS: ${String(t.content).slice(0, 500)}`
       : String(t.content).slice(0, 500)).join('\n');
     const prompt = `${cur.summary ? `Existing summary:\n${cur.summary}\n\n` : ''}New messages:\n${convo}\n\nReturn the updated summary now.`;
-    const content = await geminiComplete([{ role: 'user', parts: [{ text: prompt }] }], { systemInstruction: SUMMARY_SYSTEM, timeoutMs: NEXUS_TIMEOUT_MS });
-    const text = (content.parts || []).map(p => p.text || '').join('').trim();
+    const text = String(await aiChat(prompt, SUMMARY_SYSTEM) || '').trim();
     if (!text) return;                                   // keep checkpoint → retry next turn
     // Advance the checkpoint ONLY now that we have a persisted summary; the version
     // guard drops this write if a newer summary landed meanwhile.

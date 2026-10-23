@@ -900,3 +900,48 @@ the lyrics command sent TWO messages, antidelete still dead).**
   idempotent second pass, missing-file safe, every patched file passes
   `node --check`); syntax checks pass. Zip rebuilt with `rf/branding.mjs` and
   `rf/update.mjs`; NOT YET DEPLOYED.
+
+- Round 10.10 (Oct 22-23, owner: "change all d mellow md in d bot to
+  𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2 EVERYWHERE, ITS A REBRAND"): (1) extended
+  `rf/branding.mjs` with a runtime outgoing-message scrub: every text, caption,
+  footer, title, description and buttonText is branded at `sock.sendMessage`
+  time, so stock/upstream wording cannot leak even if a file anchor changes.
+  URLs are split out and preserved; `brandContent` does not mutate the caller's
+  object. `rf/services/rfhooks.js` installs the wrapper once per socket (and now
+  logs "brand scrub"). The static pass still rewrites config.js botName/
+  OwnerName, linked-device label, online banner, .version, .repo, .play,
+  .sticker/.take, stock menu, error link and update wording. Internal
+  `mellow-md/`, package name and the `mellow` plugin argument stay unchanged
+  deliberately. (2) added `.aimodel` (aliases .model/.setmodel/.aiprovider/
+  .provider) and `.ai` provider controls; Claude and Gemini are selectable,
+  Claude defaults to Sonnet 5.5, model aliases haiku/sonnet/opus auto-switch to
+  Claude, status shows the key source, reset clears saved choices. It is in the
+  AI help catalogue but hidden from the visible menu frame. (3) NEXUS is now
+  provider-neutral: `rf/services/ai-client.js` has native Claude Messages API
+  text/vision/PDF/tool support (plain fetch, effort medium by default, 8192
+  output cap, drops output_config and retries if rejected); `rf/services/
+  nexus.js` has geminiAgent/claudeAgent adapters sharing the same tools,
+  anti-bluff, Pidgin and receipt guards; rolling summaries use the selected
+  provider; selected-provider failures do not silently fall back to Gemini.
+  Env: ANTHROPIC_API_KEY, optional AI_PROVIDER, CLAUDE_MODEL, CLAUDE_EFFORT,
+  CLAUDE_MAX_TOKENS, CLAUDE_TIMEOUT_MS. (4) `.antiword` is now real:
+  `rf/commands/antiword.js` + plugin wrapper manage add/remove/list/on/off/
+  clear; `rf/services/antiword.js` enforces on live group messages from the
+  socket hook, skips owner/admins and history replay, deletes, warns to
+  WARN_LIMIT, then removes repeat offenders; if the bot is not admin it says so
+  once instead of striking invisibly. (5) `.toimg` converts a replied WebP
+  sticker (first frame for animated, Lottie refused) via sharp and returns PNG.
+  (6) TikTok repaired: `plugins/rf-tiktok.js` uses TikWM's keyless API with
+  serialised requests, real-buffer download, photo-slide support and
+  ruhend-scraper fallback; it re-registers over stock `plugins/tiktok.js` after
+  boot, so the tracked upstream file stays untouched and updates cannot wipe it.
+  Rig: branding runtime/static PASS, AI unit + Claude/Gemini mocked tool loops +
+  .aimodel control PASS, antiword enforcement/command PASS, toimg PASS, TikTok
+  PASS, menu rebrand/aimodel help/search PASS; syntax checks pass.
+  Zip rebuilt: 231,607 B (41 entries = 39 product files + container-index.js +
+  manifest); includes new ai-client/antiword/toimg/tiktok files. NOT YET
+  DEPLOYED. Upload mellow-port/nexus-powerpack.zip through the panel, extract
+  into /home/container/mellow-md/, upload container-index.js to
+  /home/container/index.js, add ANTHROPIC_API_KEY to config.env if using Claude,
+  and restart. Then verify .menu/version/repo, .aimodel + .ai, .tiktok, .toimg,
+  .antiword (add + non-admin warning), branding logs, and saved-name messaging.

@@ -8,6 +8,11 @@
 // idempotent: an already-branded file is left alone, and a missing anchor only
 // logs a warning — it never blocks boot.
 //
+// A second, runtime pass (brandText/brandContent below) scrubs any remaining
+// stock wording from outgoing text and captions, including messages from
+// upstream plugins that this file doesn't know about. URLs are left untouched
+// so a link can never be corrupted by the rebrand.
+//
 // Internal identifiers stay Mellow-MD on purpose: the upstream repo URL, the
 // `mellow-md/` folder, package name and the `mellow` argument used by plugins
 // are plumbing, not bot branding. Renaming those would break updates.
@@ -18,6 +23,45 @@ import { fileURLToPath } from "url";
 export const BRAND_NAME = "𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2";
 export const BRAND_AUTHOR = "RED FLAG";
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+// ── runtime scrub for outgoing text ──────────────────────────────────────────
+// Match the product name in all common spellings, but never inside a URL.
+const URL_TOKEN = /(https?:\/\/[^\s<>"']+)/gi;
+const PRODUCT_TOKEN = /\bmellow(?:\s*-\s*|\s+)?md\b/gi;
+const STANDALONE_TOKEN = /\bmellow\b/gi;
+
+function scrubSegment(segment) {
+  return segment
+    .replace(PRODUCT_TOKEN, BRAND_NAME)
+    .replace(STANDALONE_TOKEN, BRAND_NAME);
+}
+
+/** Replace stock product wording in a visible string. URLs are preserved. */
+export function brandText(value) {
+  if (typeof value !== "string" || !value) return value;
+  return value
+    .split(URL_TOKEN)
+    .map((part) => (/^https?:\/\//i.test(part) ? part : scrubSegment(part)))
+    .join("");
+}
+
+const BRANDED_FIELDS = ["text", "caption", "footer", "title", "description", "buttonText"];
+
+/** Return a branded shallow copy of a Baileys message-content object. */
+export function brandContent(content) {
+  if (typeof content === "string") return brandText(content);
+  if (!content || typeof content !== "object" || Array.isArray(content)) return content;
+  let next = content;
+  for (const key of BRANDED_FIELDS) {
+    if (typeof content[key] !== "string") continue;
+    const branded = brandText(content[key]);
+    if (branded === content[key]) continue;
+    if (next === content) next = { ...content };
+    next[key] = branded;
+  }
+  return next;
+}
+
 
 // .repo used to advertise the upstream repo. This build is private, so keep the
 // command useful without putting another bot's name/repo in front of the owner.

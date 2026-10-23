@@ -76,6 +76,7 @@ const SECTIONS = [
   ]],
   ['🤖', 'AI', [
     ['ai', 'ai <prompt>', 'Ask the AI anything', 'ai explain OSI layers briefly', ['ask', 'gpt']],
+    ['aimodel', 'aimodel [status|list|provider ...] · aimodel sonnet|haiku|opus', 'Owner-only: switch AI provider and Claude model', 'aimodel use claude sonnet', ['model', 'setmodel', 'aiprovider', 'provider']],
     ['summarize', 'summarize <n>', 'Summarize last n msgs in this chat', 'summarize 100', ['sum']],
     ['backfill', 'backfill <count> · status', 'Pull older WhatsApp messages into the cache (DMs only)', 'backfill 100', ['history']],
     ['tldr', 'tldr (reply to link/PDF/text)', 'Summarize a link, PDF or text', 'reply → tldr'],
@@ -160,7 +161,7 @@ const SECTIONS = [
 
 // Commands that still work (and still answer .help) but are intentionally left
 // off the owner's menu so the visible list stays exactly the agreed frame.
-const HIDDEN_FROM_MENU = new Set(['p', 'gif', 'backfill', 'news', 'update', 'relay']);
+const HIDDEN_FROM_MENU = new Set(['p', 'gif', 'backfill', 'news', 'update', 'relay', 'aimodel']);
 // Menu-only wording where the help text needs to stay more descriptive.
 const MENU_DESC = new Map([
   ['nexus', 'Relay to the Nexus API'],

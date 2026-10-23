@@ -7,6 +7,8 @@ import { getText, contentTypeOf, senderPhoneJid, resolvePhoneJid } from "../lib/
 import { cacheMsg } from "../db/queries.js";
 import { attachHistorySync } from "./history.js";
 import { syncSavedContacts } from "../lib/contact-sync.js";
+import { checkAntiword } from "./antiword.js";
+import { brandContent } from "../branding.mjs";
 
 export async function attachRf(sock) {
   // Scheduler: digest, reminders, deadlines, habits, recurring, birthdays, anime
@@ -14,6 +16,22 @@ export async function attachRf(sock) {
   // the current (possibly reconnected) socket.
   setSock(sock);
   startScheduler(sock);
+
+  // Rebrand safety net: stock plugins and future upstream additions may still
+  // contain the old product name. Scrub every outgoing text/caption while
+  // preserving URLs, so no visible Mellow wording can slip through.
+  if (!sock.__rfBranded && typeof sock.sendMessage === "function") {
+    try {
+      const sendMessage = sock.sendMessage.bind(sock);
+      sock.sendMessage = (jid, content, options) => {
+        try { content = brandContent(content); } catch { /* never block a send */ }
+        return sendMessage(jid, content, options);
+      };
+      sock.__rfBranded = true;
+    } catch (err) {
+      console.warn(`[RF] brand scrub unavailable: ${err.message}`);
+    }
+  }
 
   // Listeners bind to THIS socket object; a reconnect makes a new one.
   if (sock.__rfWired) return;
@@ -49,6 +67,25 @@ export async function attachRf(sock) {
     }
   });
 
+  // Antiword: enforce on live group messages. Kept here rather than in Mellow's
+  // handler so it also covers groups where commands are public and plain chat
+  // that never reaches a command. `append`/history replay is ignored so a
+  // reconnect never retroactively deletes old messages.
+  sock.ev.on("messages.upsert", async (ev) => {
+    if (ev?.type === "append") return;
+    for (const m of ev?.messages || []) {
+      try {
+        if (!m?.key?.id || !m.key.remoteJid || m.key.remoteJid === "status@broadcast") continue;
+        if (m.key.fromMe) continue;
+        const body = getText(m.message);
+        if (!body) continue;
+        await checkAntiword(sock, m, body);
+      } catch (e) {
+        console.error("[RF] antiword check failed:", e.message);
+      }
+    }
+  });
+
   // Antidelete assist: Mellow's handler skips revokes of the account's OWN
   // messages (fromMe) and never sees non-"notify" sync events — catch both here
   // so an enabled antidelete always forwards. Member deletions arriving live
@@ -74,7 +111,7 @@ export async function attachRf(sock) {
   void syncSavedContacts(sock);
 
   console.log(
-    "[RF] hooks attached — scheduler + live msg-cache" +
+    "[RF] hooks attached — scheduler + live msg-cache + antiword + brand scrub" +
       (process.env.HISTORY_SYNC === "1" ? " + history sync" : ""),
   );
 }
