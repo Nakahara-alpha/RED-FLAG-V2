@@ -980,7 +980,18 @@ the lyrics command sent TWO messages, antidelete still dead).**
   the exact `𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2` frame; "Mellow-MD" remains only the internal
   install folder/package name and is never printed in the menu or bot messages.
   Rig: sudo AI wall PASS, group admin compatibility PASS, exact menu full-string
-  PASS, menu brand/aimodel help PASS, syntax PASS. Zip rebuilt: 236,802 B
-  (48 entries = 46 product files + container-index.js + manifest); SHA256
-  `370F7B9BA3E22169B89C9E6D412F08CBA5AED10CE6DE2E01EB93D267CC6EBBD9`.
-  NOT YET DEPLOYED.
+  PASS, menu brand/aimodel help PASS, syntax PASS. Intermediate zip: 236,802 B
+  (superseded by round 10.13). NOT YET DEPLOYED.
+
+- Round 10.13 (Oct 23, owner: "it didnt create it bruh, check well"): found the
+  deployment bug. The zip had been built with Windows `Compress-Archive`, which
+  stored paths with `\` separators (`rf\branding.mjs`, `plugins\rf-ai.js`, …).
+  Linux unzip treated those as literal filename characters instead of folders,
+  so `/home/container/mellow-md/rf/branding.mjs` was never created and the boot
+  branding step failed with MODULE_NOT_FOUND. Rebuilt the archive with Python's
+  `zipfile`, which stores Linux-safe `/` separators on every entry. The verify
+  script now rejects any backslash entry and asserts `rf/branding.mjs` exists
+  and is non-empty. New zip: 236,625 B, 48 entries (46 product files +
+  container-index.js + manifest), SHA256
+  `CE02D0062DA77754CFB5C94CBA81078AEF4FD1C109173DB565372C6D3E9388BC`.
+  No code changes in this round. NOT YET DEPLOYED.
