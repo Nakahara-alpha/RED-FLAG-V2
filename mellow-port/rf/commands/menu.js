@@ -90,6 +90,7 @@ const SECTIONS = [
     ['meme', 'meme <top> | <bottom> (reply to image)', 'Classic meme text overlay', 'reply → meme me | also me'],
     ['quote', 'quote [dark|light] [sticker] <text>', 'Styled quote card (or reply)', 'quote light sticker no wahala'],
     ['sticker', 'sticker (reply to image/video)', 'Make a sticker', 'reply → sticker', ['s']],
+    ['nsticker', 'nsticker · n sticker (reply to image/video)', 'No-crop sticker (keeps the whole frame)', 'reply → nsticker', ['nstick', 'stickerfull', 'sfull', 'nocrop', 'n']],
     ['p', 'p <query> [count] [from <start>] · p sticker <query> [count] [from <start>]', 'Pinterest images or WhatsApp stickers', 'p sticker jjba 20 from 51', ['pinterest', 'pint']],
     ['gif', 'gif <query> [count] [from <start>] · gif sticker <query> [count] [from <start>]', 'Giphy GIFs (autoplay) or WhatsApp stickers', 'gif sticker cat 5 from 21', ['giphy']],
     ['toimg', 'toimg (reply to sticker)', 'Sticker → image', 'reply → toimg'],
@@ -163,7 +164,7 @@ const SECTIONS = [
 // Commands that still work (and still answer .help) but are intentionally left
 // off the owner's menu so the visible list stays exactly the agreed frame.
 const HIDDEN_FROM_MENU = new Set([
-  'p', 'gif', 'backfill', 'news', 'update', 'relay', 'aimodel',
+  'p', 'gif', 'nsticker', 'backfill', 'news', 'update', 'relay', 'aimodel',
   'play', 'tag', 'public', 'block', 'reset', 'relink', 'anime',
 ]);
 // Menu-only wording where the help text needs to stay more descriptive.

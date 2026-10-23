@@ -995,3 +995,20 @@ the lyrics command sent TWO messages, antidelete still dead).**
   container-index.js + manifest), SHA256
   `CE02D0062DA77754CFB5C94CBA81078AEF4FD1C109173DB565372C6D3E9388BC`.
   No code changes in this round. NOT YET DEPLOYED.
+
+- Round 10.14 (Oct 23, owner: "also add a .sticker that doesnt crop" / "like
+  maybe .n sticker or smthn"): added a whole-frame sticker command. Primary
+  `.nsticker`; aliases `.nstick`, `.stickerfull`, `.sfull`, `.nocrop` and `.n`
+  (so `.n sticker` works exactly as suggested). It uses stickers-formatter's
+  FULL/contain mode: the 512x512 canvas is transparent-padded instead of
+  cropped, so the entire image/video/sticker stays visible. Supports replied
+  images, videos and stickers, trims videos to 5s when stock ffmpeg is present,
+  uses the branded pack fallback, and retries quality 80→60→40 to stay under
+  WhatsApp's 500KB sticker cap. It is hidden from the exact owner menu frame but
+  appears in `.help`, `/search` and NEXUS's command catalogue; NEXUS's bare-media
+  preflight knows it needs a replied image/video/sticker. Rig: no-crop aspect
+  test PASS (120x300 source stays 205x512 inside a 512x512 canvas, not a square
+  crop), exact menu PASS, menu brand/aimodel help PASS, syntax PASS. Zip rebuilt:
+  238,874 B (50 entries = 48 product files + container-index.js + manifest),
+  SHA256 `416FE971FDF9848034E8AF8D3DFCEA4B57E2B41249F1A8CCC79F0B1F084B4C69`.
+  NOT YET DEPLOYED.

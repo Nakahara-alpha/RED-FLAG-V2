@@ -318,6 +318,12 @@ async function resolveTarget(ctx, number) {
 const MEDIA_COMMAND_REQUIREMENTS = new Map([
   ['sticker', new Set(['image', 'video', 'sticker'])],
   ['s', new Set(['image', 'video', 'sticker'])],
+  ['nsticker', new Set(['image', 'video', 'sticker'])],
+  ['nstick', new Set(['image', 'video', 'sticker'])],
+  ['stickerfull', new Set(['image', 'video', 'sticker'])],
+  ['sfull', new Set(['image', 'video', 'sticker'])],
+  ['nocrop', new Set(['image', 'video', 'sticker'])],
+  ['n', new Set(['image', 'video', 'sticker'])],
   ['toimg', new Set(['sticker'])],
   ['take', new Set(['sticker'])],
 ]);
@@ -331,7 +337,7 @@ function commandHasRepliedMedia(msg, allowed) {
 // The last media command per chat, so a "why is this batch off?" question can
 // never silently re-run and resend the whole thing.
 const recentMediaCommands = new Map();
-const MEDIA_COMMAND_RE = /^(?:p|gif|sticker|s|play|toimg|take)\b/i;
+const MEDIA_COMMAND_RE = /^(?:p|gif|sticker|s|nsticker|nstick|stickerfull|sfull|nocrop|n|play|toimg|take)\b/i;
 export function isDiagnosticQuestion(text) {
   return /\b(?:why|what happened|how come|explain|what'?s (?:wrong|off)|is (?:this|that|it) (?:right|off|wrong)|did you|was that)\b/i.test(String(text || ''));
 }
@@ -1369,6 +1375,7 @@ const KEY_COMMAND_HINTS = new Map([
   ['lyrics', "lyrics — fetch a song's REAL full lyrics (lyrics <song or artist — song>)"],
   ['play', 'play — search + download a song (play <name or link>)'],
   ['sticker', 'sticker — make a sticker from the REPLIED image/video (needs one attached — for keyword stickers use "p sticker <keyword> <count>")'],
+  ['nsticker', 'nsticker / "n sticker" — make a NO-CROP sticker from the REPLIED image/video/sticker: keeps the whole frame and pads the 512x512 canvas instead of cutting it'],
   ['p', 'p — Pinterest by keyword, NO attachment needed: "p jjba" sends pictures, "p sticker jjba 20" makes 20 jjba STICKERS; add "from 51" to start at result #51'],
   ['gif', 'gif — Giphy by keyword, NO attachment needed: "gif cat" sends an autoplaying GIF, "gif sticker cat 5" makes 5 cat STICKERS; add "from 21" to start at result #21'],
   ['block', 'block <number / reply / @mention> — block that person at the account level; works in ANY chat, DMs included'],
