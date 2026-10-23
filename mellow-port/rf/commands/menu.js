@@ -11,6 +11,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // the zip; rf/data/img.jpg is the packaged default.
 const BANNER_CANDIDATES = [
   path.join(process.cwd(), 'img.jpg'),
+  path.join(process.cwd(), '..', 'img.jpg'),
   path.join(__dirname, '../data/img.jpg'),
   path.join(__dirname, '../data/menu-banner.jpg'),
   path.join(process.cwd(), 'data/menu-banner.jpg'),
@@ -128,7 +129,7 @@ const SECTIONS = [
     ['news', 'news [topic]', 'Top headlines, or a topic search', 'news nigeria economy', ['headlines']],
   ]],
   ['👥', 'GROUP ADMIN', [
-    ['tagall', 'tagall [message]', 'Mention all members (visible @tags)', 'tagall meeting 8pm', ['everyone']],
+    ['everyone', 'everyone [message]', 'Mention all members', 'everyone meeting 8pm', ['tagall']],
     ['tag', 'tag <message>', 'Ping everyone, hidden mentions (no @tags shown)', 'tag pls check the pinned', ['hidetag']],
     ['tagnotadmin', 'tagnotadmin [message]', 'Mention only non-admins', 'tagnotadmin dues o!', ['tagmembers']],
     ['warn', 'warn @user [reason]', `Warn (kick at limit)`, 'warn @user spam'],
@@ -161,9 +162,16 @@ const SECTIONS = [
 
 // Commands that still work (and still answer .help) but are intentionally left
 // off the owner's menu so the visible list stays exactly the agreed frame.
-const HIDDEN_FROM_MENU = new Set(['p', 'gif', 'backfill', 'news', 'update', 'relay', 'aimodel']);
+const HIDDEN_FROM_MENU = new Set([
+  'p', 'gif', 'backfill', 'news', 'update', 'relay', 'aimodel',
+  'play', 'tag', 'public', 'block', 'reset', 'relink', 'anime',
+]);
 // Menu-only wording where the help text needs to stay more descriptive.
 const MENU_DESC = new Map([
+  ['antidelete', 'Resend deleted msgs to your DM (per chat)'],
+  ['airing', "Today's anime schedule"],
+  ['everyone', 'Mention all members'],
+  ['track', 'Flag an anime in airing/digest'],
   ['nexus', 'Relay to the Nexus API'],
 ]);
 
@@ -196,7 +204,7 @@ export function searchCommands(query = '') {
     (e.usage || '').toLowerCase().includes(s));
 }
 
-function buildMenuParts() {
+export function buildMenuParts() {
   const p = PREFIX();
   const header = `╭━━〔 🚩 *𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2* 〕━━╮\n┃ up ${fmtDuration(process.uptime() * 1000)} · prefix *${p}*`;
   const lines = [];
@@ -222,9 +230,13 @@ async function sendMenu(sock, msg, parts) {
   try { banner = fs.readFileSync(bannerPath); } catch { return reply(sock, msg, parts.text); }
 
   // One message, exactly like the reference: banner image + the complete menu
-  // as its caption. If the image send fails, fall back to the full text.
+  // as its caption. If the image+caption send is rejected (WhatsApp sometimes
+  // caps media captions), still deliver the banner, then the full menu text.
   const sent = await reply(sock, msg, { image: banner, caption: parts.text });
-  if (!sent) await reply(sock, msg, parts.text);
+  if (sent) return;
+  console.warn('[RF] menu image+caption rejected; sending banner + text separately');
+  await reply(sock, msg, { image: banner, caption: parts.header });
+  await reply(sock, msg, parts.text);
 }
 
 async function handleMenu(sock, msg, args) {

@@ -945,3 +945,19 @@ the lyrics command sent TWO messages, antidelete still dead).**
   /home/container/index.js, add ANTHROPIC_API_KEY to config.env if using Claude,
   and restart. Then verify .menu/version/repo, .aimodel + .ai, .tiktok, .toimg,
   .antiword (add + non-admin warning), branding logs, and saved-name messaging.
+
+- Round 10.11 (Oct 23, owner: "MENU FIX ... exact text formatting ... only
+  difference would be commands ... remove those commands under RED FLAG ...
+  captioned to img.jpg"): rebuilt `rf/commands/menu.js` to the owner's exact
+  4,057-character frame - same header, section order, icons, bars, spacing,
+  dynamic uptime/prefix and footer. The visible list now matches the paste:
+  `.everyone` is shown (backed by the existing tagall alias), and menu-only
+  wording covers antidelete/airing/track/everyone/nexus. Extras remain fully
+  functional and still answer `.help` but are hidden from the visible frame:
+  p/gif/backfill/news/update/relay/play/tag/public/block/reset/relink/anime/
+  aimodel. Banner lookup now checks `mellow-md/img.jpg`, the container root
+  `img.jpg`, then packaged `rf/data/img.jpg`; `.menu` sends one image+caption,
+  with a banner + full-text fallback only if WhatsApp rejects the long caption.
+  Rig: exact full-string compare (normalized 1m uptime) PASS, single
+  image+caption command PASS, menu brand/aimodel help PASS, syntax PASS.
+  Zip rebuilt: 231,802 B. NOT YET DEPLOYED.
