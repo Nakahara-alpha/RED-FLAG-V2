@@ -1012,3 +1012,25 @@ the lyrics command sent TWO messages, antidelete still dead).**
   238,874 B (50 entries = 48 product files + container-index.js + manifest),
   SHA256 `416FE971FDF9848034E8AF8D3DFCEA4B57E2B41249F1A8CCC79F0B1F084B4C69`.
   NOT YET DEPLOYED.
+
+- Round 10.15 (Oct 23, owner: menu still old + no img.jpg): found the real menu
+  bug. `menu` was listed as a Mellow builtin in `gen-wrappers.mjs`, so no
+  `plugins/rf-menu.js` wrapper was ever generated and `rf/commands/menu.js` was
+  dead code. The stock `plugins/menu.js` kept handling `.menu`; branding only
+  changed its old header to `𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2`, which is why the menu said the
+  right name but kept the old layout and sent no image. Added the missing
+  `plugins/rf-menu.js` override (immediate registration + delayed re-register
+  after boot so it wins regardless of plugin load order), added absolute
+  `__dirname` banner fallbacks for `<bot>/img.jpg` and `/home/container/img.jpg`
+  in addition to `process.cwd()` and the packaged `rf/data/img.jpg`, and added a
+  clear `[RF] menu banner: <path>` / missing-banner log. The old stock menu can
+  no longer reclaim `.menu`; `.rf` also points at the custom menu (stock `.help`
+  is deliberately left alone). Rig: menu override + banner-byte + exact-caption
+  test PASS (`menu override + banner + nsticker help: PASS`), exact menu PASS,
+  no-crop PASS, syntax PASS. Zip rebuilt: 239,886 B (51 entries = 49 product
+  files + container-index.js + manifest), SHA256
+  `2B095E6E71D556997EC8FD17F2D12F79FAA914A462250E19F33D89BA5C502674`.
+  Deploy extraction must show `[REPLACE] Command "menu" ... rf-menu.js` in the
+  boot log; then `.menu` logs the chosen banner path. If WhatsApp rejects the
+  4,057-character image caption, the designed fallback sends the banner first
+  and the complete menu as a second message. NOT YET DEPLOYED.

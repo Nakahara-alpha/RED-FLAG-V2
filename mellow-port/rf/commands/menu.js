@@ -12,6 +12,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BANNER_CANDIDATES = [
   path.join(process.cwd(), 'img.jpg'),
   path.join(process.cwd(), '..', 'img.jpg'),
+  // Absolute fallbacks that work even if PM2 starts with an unexpected cwd:
+  // __dirname is <bot>/rf/commands, so ../../ is <bot>/ and ../../../ is the
+  // container root (/home/container).
+  path.join(__dirname, '../../img.jpg'),
+  path.join(__dirname, '../../../img.jpg'),
   path.join(__dirname, '../data/img.jpg'),
   path.join(__dirname, '../data/menu-banner.jpg'),
   path.join(process.cwd(), 'data/menu-banner.jpg'),
@@ -225,7 +230,11 @@ export function buildMenuParts() {
 
 async function sendMenu(sock, msg, parts) {
   const bannerPath = findBanner();
-  if (!bannerPath) return reply(sock, msg, parts.text);
+  if (!bannerPath) {
+    console.warn('[RF] menu banner not found; checked img.jpg in bot/container root and rf/data');
+    return reply(sock, msg, parts.text);
+  }
+  console.log(`[RF] menu banner: ${bannerPath}`);
 
   let banner;
   try { banner = fs.readFileSync(bannerPath); } catch { return reply(sock, msg, parts.text); }
@@ -240,7 +249,7 @@ async function sendMenu(sock, msg, parts) {
   await reply(sock, msg, parts.text);
 }
 
-async function handleMenu(sock, msg, args) {
+export async function handleMenu(sock, msg, args) {
   // !help <command> → detailed help from the same source of truth
   const query = (args[0] || '').toLowerCase().replace(new RegExp(`^\\${PREFIX()}`), '');
   if (query) {
