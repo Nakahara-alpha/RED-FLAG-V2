@@ -1034,3 +1034,22 @@ the lyrics command sent TWO messages, antidelete still dead).**
   boot log; then `.menu` logs the chosen banner path. If WhatsApp rejects the
   4,057-character image caption, the designed fallback sends the banner first
   and the complete menu as a second message. NOT YET DEPLOYED.
+
+- Round 10.16 (Oct 23, owner challenged the copied menu): audited the visible
+  frame against the actual Mellow command registry. It was indeed a paste of the
+  old RED FLAG menu, not a live catalogue: 35 visible rows had no handler in
+  this port (viewonce, edittrack, alert, pvv, panic, busy, summarize, tldr, tr,
+  draft, ocr, transcribe, meme, quote, qrread, yt, x, compress, calc, conv, usd,
+  fx, weather, define, wiki, short, export, ghost, prefix, status, backup, led,
+  room, esp, pc). The owner chose "show only real commands". Removed every
+  unbacked row (including hidden unbacked public/reset/relink/relay), kept the
+  exact header/section/bars/footer skin, and left 60 visible rows that all
+  resolve to real plugins or stock Mellow commands. `.help` and NEXUS's
+  get_commands now use the same real-only catalogue; removed the dead pvv /
+  viewonce hints and changed the view-once prompt to the working `vv me` /
+  `open_viewonce` path. Added a rig audit that fails if any visible menu row has
+  no handler; it reports `menu audit: PASS (60 visible rows)`. Frame test PASS,
+  menu override/banner PASS, no-crop PASS, syntax PASS. Zip rebuilt: 238,342 B
+  (51 entries = 49 product files + container-index.js + manifest), SHA256
+  `6611AAD6655FD9F77ADE7E158FB43FB418ADB28ACE3F685891D4D7C28840971C`.
+  NOT YET DEPLOYED. Unported commands can be added back as they are ported.

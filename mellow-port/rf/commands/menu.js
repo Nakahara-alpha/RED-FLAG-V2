@@ -34,14 +34,9 @@ function findBanner() {
 const SECTIONS = [
   ['🛡️', 'PROTECTION', [
     ['antidelete', 'antidelete on/off · all <number>', 'Deleted msgs → your DM (per chat) or all → one number', 'antidelete all 2348012345678'],
-    ['viewonce', 'viewonce on/off', 'Auto-save view-once media to your DM (per chat)', 'viewonce on'],
-    ['edittrack', 'edittrack on/off', 'DM you original + edited text on edits (per chat)', 'edittrack on'],
     ['antiword', 'antiword add/remove/list/on/off', 'Banned-word filter for this group', 'antiword add spoiler'],
     ['antilink', 'antilink on/off · whitelist add <pat>', 'Delete links, warn → kick repeaters', 'antilink whitelist add youtube.com'],
-    ['alert', 'alert add/remove <word> · on/off', 'DM you when a keyword appears (per-chat opt-in)', 'alert add tunde', ['alerts']],
     ['vv', 'vv (reply to view-once)', 'Re-open a view-once HERE', 'reply → vv'],
-    ['pvv', 'pvv (reply to view-once)', 'Re-open a view-once to your DM', 'reply → pvv'],
-    ['panic', 'panic / panic off', 'Kill switch: disable ALL passive handlers', 'panic', ['silent']],
   ]],
   ['💾', 'SAVE & CAPTURE', [
     ['pin', 'pin [tag] (reply) · pin get <id>', 'Save a replied msg (text or media)', 'reply → pin recipes'],
@@ -68,7 +63,6 @@ const SECTIONS = [
     ['schedule', 'schedule <when> | <message>', 'Send a msg to THIS chat later', 'schedule 18:30 | standup!'],
     ['scheduled', 'scheduled', 'List pending scheduled msgs', 'scheduled'],
     ['unschedule', 'unschedule <id>', 'Cancel a scheduled msg', 'unschedule 3'],
-    ['busy', 'busy <reason> / off', 'Auto-reply once per person while away', 'busy writing exams'],
   ]],
   ['🎓', 'UNI', [
     ['tt', 'tt add <day> <start-end> <course> [@ loc]', 'Weekly timetable', 'tt add mon 08:00-10:00 MTH202 @ LT1', ['timetable']],
@@ -83,44 +77,20 @@ const SECTIONS = [
   ['🤖', 'AI', [
     ['ai', 'ai <prompt>', 'Ask the AI anything', 'ai explain OSI layers briefly', ['ask', 'gpt']],
     ['aimodel', 'aimodel [status|list|provider ...] · aimodel sonnet|haiku|opus', 'Owner-only: switch AI provider and Claude model', 'aimodel use claude sonnet', ['model', 'setmodel', 'aiprovider', 'provider']],
-    ['summarize', 'summarize <n>', 'Summarize last n msgs in this chat', 'summarize 100', ['sum']],
     ['backfill', 'backfill <count> · status', 'Pull older WhatsApp messages into the cache (DMs only)', 'backfill 100', ['history']],
-    ['tldr', 'tldr (reply to link/PDF/text)', 'Summarize a link, PDF or text', 'reply → tldr'],
-    ['tr', 'tr <lang> <text> (or reply)', 'Translate (auto-detect source)', 'tr yoruba how are you', ['translate']],
-    ['draft', 'draft <what to write>', 'Draft a message to copy-send', 'draft extension request to lecturer'],
-    ['ocr', 'ocr (reply to image)', 'Extract text from an image', 'reply → ocr'],
-    ['transcribe', 'transcribe (reply to voice note)', 'Voice note → text', 'reply → transcribe', ['vn']],
   ]],
   ['🎨', 'MEDIA', [
-    ['meme', 'meme <top> | <bottom> (reply to image)', 'Classic meme text overlay', 'reply → meme me | also me'],
-    ['quote', 'quote [dark|light] [sticker] <text>', 'Styled quote card (or reply)', 'quote light sticker no wahala'],
     ['sticker', 'sticker (reply to image/video)', 'Make a sticker', 'reply → sticker', ['s']],
     ['nsticker', 'nsticker · n sticker (reply to image/video)', 'No-crop sticker (keeps the whole frame)', 'reply → nsticker', ['nstick', 'stickerfull', 'sfull', 'nocrop', 'n']],
     ['p', 'p <query> [count] [from <start>] · p sticker <query> [count] [from <start>]', 'Pinterest images or WhatsApp stickers', 'p sticker jjba 20 from 51', ['pinterest', 'pint']],
     ['gif', 'gif <query> [count] [from <start>] · gif sticker <query> [count] [from <start>]', 'Giphy GIFs (autoplay) or WhatsApp stickers', 'gif sticker cat 5 from 21', ['giphy']],
     ['toimg', 'toimg (reply to sticker)', 'Sticker → image', 'reply → toimg'],
     ['qr', 'qr <text>', 'Generate a QR code', 'qr https://mysite.com'],
-    ['qrread', 'qrread (reply to image)', 'Decode a QR from an image', 'reply → qrread'],
   ]],
   ['⬇️', 'DOWNLOADS', [
     ['play', 'play <song or link>', 'Search & send a song as audio', 'play burna boy last last', ['song', 'music']],
-    ['yt', 'yt <link> [mp3]', 'YouTube video/audio', 'yt https://youtu.be/… mp3', ['ytdl']],
     ['tiktok', 'tiktok <link>', 'TikTok, no watermark', 'tiktok https://tiktok.com/…', ['ttdl', 'tt-dl']],
     ['ig', 'ig <link>', 'Instagram post/reel', 'ig https://instagram.com/…', ['insta']],
-    ['x', 'x <link>', 'X/Twitter media', 'x https://x.com/…/status/…', ['twitter']],
-    ['compress', 'compress (reply to video)', 'Shrink a big video (needs ffmpeg)', 'reply → compress'],
-  ]],
-  ['🧰', 'UTILITY', [
-    ['calc', 'calc <expression>', 'Calculator', 'calc (4500*3+1200)*0.075'],
-    ['conv', 'conv <amt> <from> <to>', 'Unit converter (length/mass/data/temp)', 'conv 10 km mi', ['convert']],
-    ['usd', 'usd <amount>', 'USD → NGN live rate', 'usd 50'],
-    ['fx', 'fx <amt> <from> <to>', 'Any currency conversion', 'fx 100 GBP NGN', ['currency']],
-    ['weather', 'weather [city]', 'Weather (default Lagos)', 'weather Ibadan'],
-    ['define', 'define <word>', 'Dictionary', 'define serendipity', ['dict']],
-    ['wiki', 'wiki <query>', 'Wikipedia summary', 'wiki UNILAG'],
-    ['short', 'short <url>', 'Shorten a link', 'short https://long.url/…'],
-    ['export', 'export <n> [json]', 'Dump last n cached msgs as a file', 'export 200'],
-    ['ghost', 'ghost on/off · ghost global on/off', 'Read-receipt control (per chat + global)', 'ghost off', ['autoread']],
   ]],
   ['🔔', 'TRACKERS & DAILY', [
     ['bday', 'bday add <name> <DD-MM[-YYYY]> · bday <name>', 'Birthday reminders (morning-of + day-before)', 'bday add Tobi 14-09-2005', ['birthday', 'bdays']],
@@ -145,23 +115,11 @@ const SECTIONS = [
     ['goodbye', 'goodbye set <text>', 'Leave messages ({user}/{group})', 'goodbye set Bye {user} 👋'],
     ['stats', 'stats', 'Most active members + peak hour', 'stats'],
     ['poll', 'poll <q> | <opt1> | <opt2>', 'Native poll', 'poll lunch? | rice | beans'],
-    ['public', 'public on/off', 'Let members use the safe command set here', 'public on'],
-    ['block', 'block <cmd> · unblock <cmd> · blocked', 'Restrict which public commands members get', 'block play', ['unblock', 'blocked']],
   ]],
   ['⚙️', 'SYSTEM', [
     ['ping', 'ping', 'Latency + uptime', 'ping'],
-    ['prefix', 'prefix <symbol>', 'Change the command prefix (persists)', 'prefix !'],
-    ['reset', 'reset', 'Bounce the connection (fixes stuck "waiting" DMs)', 'reset', ['restart']],
-    ['relink', 'relink confirm', 'Wipe session + re-pair (code in server console)', 'relink confirm'],
     ['update', 'update', 'Pull the latest code from GitHub & restart', 'update', ['upgrade']],
-    ['status', 'status', 'Uptime, RAM, disk (flags >85%)', 'status', ['health']],
-    ['backup', 'backup', 'DB backup to your DM (auto-nightly, keeps 7)', 'backup'],
-    ['led', 'led on/off', 'ESP32 LED over MQTT', 'led on'],
-    ['room', 'room', 'Ask the ESP32 for room status', 'room'],
-    ['esp', 'esp <topic> <payload>', 'Publish anything to the ESP32', 'esp fan on'],
-    ['pc', 'pc lock/shutdown/screenshot/status', 'PC remote (shutdown needs confirm)', 'pc screenshot'],
     ['nexus', 'nexus <anything> · memory · reset', 'Your AI brain — talk naturally; sets reminders/deadlines/notes etc., fetches news & looks things up, and remembers', 'nexus remind me to call mum at 6pm', ['nx']],
-    ['relay', 'relay <command>', 'Relay to an external Nexus API (NEXUS_API_URL)', 'relay lights off'],
     ['menu', 'menu · help <command>', 'This menu / per-command help', 'help pomo', ['help', 'rf']],
   ]],
 ];
@@ -169,9 +127,11 @@ const SECTIONS = [
 // Commands that still work (and still answer .help) but are intentionally left
 // off the owner's menu so the visible list stays exactly the agreed frame.
 const HIDDEN_FROM_MENU = new Set([
-  'p', 'gif', 'nsticker', 'backfill', 'news', 'update', 'relay', 'aimodel',
-  'play', 'tag', 'public', 'block', 'reset', 'relink', 'anime',
+  'p', 'gif', 'nsticker', 'backfill', 'news', 'update', 'aimodel',
+  'play', 'tag', 'anime',
 ]);
+// Exported for the build rig: every visible row must resolve to a real plugin.
+export { SECTIONS, HIDDEN_FROM_MENU };
 // Menu-only wording where the help text needs to stay more descriptive.
 const MENU_DESC = new Map([
   ['antidelete', 'Resend deleted msgs to your DM (per chat)'],
