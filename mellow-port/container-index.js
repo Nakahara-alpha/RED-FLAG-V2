@@ -32,6 +32,15 @@ const applyBranding = () => {
 };
 
 const startPm2 = () => {
+  // A panel "restart" can restart only this launcher while the old PM2 daemon
+  // keeps the previous bot process alive. That process keeps the old code and a
+  // possibly half-dead socket: it can still send the online banner/digest but
+  // stop receiving commands. Delete the stale entry so `yarn start` always
+  // launches a genuinely fresh bot with the files we just extracted.
+  try {
+    execSync("./node_modules/.bin/pm2 delete mellow", {stdio: "ignore", cwd: "mellow-md"});
+    console.log("[RF] cleared the previous PM2 process");
+  } catch { /* no previous PM2 entry */ }
   console.log(`Starting ${BOT_NAME} with PM2...`);
   try {
     const pm2 = spawn("yarn", ["start"], {stdio: "inherit", cwd: "mellow-md"});

@@ -1064,9 +1064,12 @@ the lyrics command sent TWO messages, antidelete still dead).**
   `OWNER_NUMBER` / bot LID counts even when `fromMe` is false, and command logs:
   `[RF] command ...`, `[RF] no handler ...`, `[RF] owner=... sudo=... public=...`,
   `[RF] ignored ...`; `RF_DIAG=1` logs every upsert. These logs will identify an
-  owner-gate or prefix problem if the crash was not the cause. Zip rebuilt:
-  239,109 B, 51 entries, 0 backslashes, SHA256
-  `1F088E9A745D08BAFFD7E48F7D3ED0CA9FF0C1CC9C6A2805EB718508C39B4C91`.
+  owner-gate or prefix problem if the crash was not the cause. Also changed
+  `container-index.js` to delete the previous PM2 entry before `yarn start`:
+  panel restarts can otherwise leave the old bot process alive with stale code
+  and a half-dead socket, which looks exactly like "online but no commands".
+  Zip rebuilt: 239,405 B, 51 entries, 0 backslashes, SHA256
+  `EA751755B78316D4CE7B193C9DC40683F3F1AD1FFD6E119B69A552181D08F61B`.
   NOT YET DEPLOYED. If commands still fail after deploy: run
   `pm2 list`, `pm2 logs mellow --lines 100 --nostream`, send `.ping`, then check
   for `[RF] command ping` vs no log at all. No log means the socket/handler is
