@@ -33,6 +33,19 @@ const HOOKS_BLOCK = [
   `        // RF-PATCH:hooks END`,
 ].join("\n");
 
+// Baileys 7 has a known silent-death mode: the websocket stays open, sends
+// keep working, but messages.upsert stops firing (WhiskeySockets/Baileys#2491).
+// These options remove two of the common triggers: an undefined query timeout
+// can leave key transactions hanging, and a 45s keepalive is longer than
+// WhatsApp expects. The runtime watchdog in rf/services/rfhooks.js is the
+// recovery half: it probes the receive path and forces a clean process restart.
+const SOCKET_HEALTH_BLOCK = [
+  `    // RF-PATCH:socket-health START`,
+  `    defaultQueryTimeoutMs: 60000,`,
+  `    keepAliveIntervalMs: 25000,`,
+  `    // RF-PATCH:socket-health END`,
+].join("\n");
+
 const WAKE_BLOCK = [
   `  // RF-PATCH:nexus-wake START`,
   `  if (!usedPrefix && (fromMe || isSudo(senderID))) {`,
@@ -57,6 +70,7 @@ const WAKE_BLOCK = [
 
 const PATCHES = [
   { marker: "RF-PATCH:hooks", file: "index.js", anchor: `print("connection", "Connected to whatsapp");`, where: "after", block: HOOKS_BLOCK },
+  { marker: "RF-PATCH:socket-health", file: "index.js", anchor: `    markOnlineOnConnect: process.env.ALWAYS_ONLINE === "true" || false,`, where: "after", block: SOCKET_HEALTH_BLOCK },
   { marker: "RF-PATCH:nexus-wake", file: "lib/handlers.js", anchor: `  if (usedPrefix) {`, where: "before", block: WAKE_BLOCK },
 ];
 

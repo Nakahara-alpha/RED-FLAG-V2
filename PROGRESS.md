@@ -1129,3 +1129,19 @@ the lyrics command sent TWO messages, antidelete still dead).**
   Boot marker is now `[RF] handler hotfix 10.21 active`; append commands log
   `[RF] command ... (append)`. Rebuilt: 243,463 B, 52 entries, 0 backslashes,
   SHA256 `D77E01AE98DE0F043A9DAC98065EE17E56FE7E1738AE6ACABEB56C9C60583ED8`.
+
+- Round 10.22 (Oct 27, multi-chat failure): the user tested self-chat, groups,
+  other DMs and sudo DMs; none worked. The signature matches Baileys issue
+  #2491 ("deaf sessions"): the websocket stays open and sends keep working, but
+  `messages.upsert` stops firing and no close event ever arrives. Added the
+  upstream-suggested mitigations: `defaultQueryTimeoutMs: 60000` and
+  `keepAliveIntervalMs: 25000` in the patched `makeWASocket` config, plus a
+  per-socket watchdog in `rfhooks.js` that, after 2 minutes without an inbound
+  upsert, probes `sock.onWhatsApp(ownNumber)`; a failed probe logs
+  `[RF] deaf session detected ...` and exits so PM2 starts a clean process.
+  This is recovery, not a session repair: if the linked device is still silent
+  across all chat types, a fresh Mellow session (delete `session/creds.json`,
+  new SESSION_ID from mellow-md.zone.id) is required. Boot marker now
+  `[RF] handler hotfix 10.22 active`. Rebuilt: 244,829 B, 52 entries, 0
+  backslashes, SHA256
+  `65F6B89248FCF274D400FF2EA63C04CEDC5AEE41866D38C2780A9F00832A56AB`.
