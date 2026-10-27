@@ -54,7 +54,9 @@ export async function attachRf(sock) {
         // BEFORE Mellow's handler, so "no [RF-IN]" means WhatsApp never
         // delivered the message to this process; "[RF-IN] but no [RF] command"
         // means Mellow's handler crashed/gated it.
-        const prefixes = String(process.env.PREFIX || ".!").split(",").filter(Boolean);
+        const prefixes = process.env.PREFIX
+          ? String(process.env.PREFIX).split(",").map(p => p.trim()).filter(Boolean)
+          : [".", "!"];
         if (prefixes.some(p => text.startsWith(p)) || /^nexus\b/i.test(text.trim())) {
           console.log(`[RF-IN] ${ev.type || "-"} chat=${m.key.remoteJid} fromMe=${!!m.key.fromMe} sender=${m.key.participant || m.key.remoteJid} text=${JSON.stringify(text.slice(0, 100))}`);
         }

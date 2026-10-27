@@ -1116,3 +1116,16 @@ the lyrics command sent TWO messages, antidelete still dead).**
   entries, 0 backslashes, SHA256
   `DB2544B16614BFED20A0584DD025FD771471960E3F79C12554FB7C1F7BB33E84`.
   Next test must include the log lines after sending `.ping`, not just boot.
+
+- Round 10.21 (Oct 27, post-22:48 log review): the downloaded `mellow-out.log`
+  contained only boot lines (`[RF] handler hotfix 10.20 active`, bot account,
+  hooks attached) and no `.ping`/`[RF-IN]`; the error log had no handler errors.
+  Fixed two likely causes: (1) self-chat commands sent from the owner's phone can
+  arrive as `append` upserts, which stock Mellow drops before command parsing;
+  the handler now accepts a recent prefixed `append` only when `fromMe`, with a
+  message-ID dedupe set so replayed history cannot execute twice. (2) the
+  `[RF-IN]` diagnostic used a bad fallback prefix (`".!"` as one string) when
+  `PREFIX` was unset/empty; it now falls back to `[".", "!"]` like `config.prefix`.
+  Boot marker is now `[RF] handler hotfix 10.21 active`; append commands log
+  `[RF] command ... (append)`. Rebuilt: 243,463 B, 52 entries, 0 backslashes,
+  SHA256 `D77E01AE98DE0F043A9DAC98065EE17E56FE7E1738AE6ACABEB56C9C60583ED8`.

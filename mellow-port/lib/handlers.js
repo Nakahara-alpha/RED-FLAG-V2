@@ -15,13 +15,27 @@ import p from "../package.json" with { type: "json" };
 import { handleLinkDetection } from "../plugins/antilink.js";
 import { handleStatusUpdates } from "../plugins/autostatus.js";
 
-console.log("[RF] handler hotfix 10.20 active");
+console.log("[RF] handler hotfix 10.21 active");
 
 const emojiValue = process.env.REACT_EMOJI || config.reactEmoji || "";
 let reactEmoji = Array.from(emojiValue)[0] || null;
 if (!reactEmoji || !isEmoji(reactEmoji)) {
   reactEmoji = "✅";
 }
+
+// Self-chat commands sent from the owner's phone can arrive as an "append"
+// upsert (the same bucket as history replay) instead of "notify". The stock
+// handler drops every non-notify event, which makes the bot look online while
+// silently ignoring every command typed in its own DM. Accept a recent append
+// only when it is fromMe; old history and replayed messages stay dropped.
+const processedCommandIds = new Set();
+
+const isRecentAppend = (msg) => {
+  const raw = Number(msg?.messageTimestamp?.low ?? msg?.messageTimestamp ?? 0);
+  if (!raw) return false;
+  const tsMs = raw > 1e12 ? raw : raw * 1000;
+  return Date.now() - tsMs < 120000;
+};
 
 const handleMessage = async (sock, message) => {
   const { messages, type } = message;
@@ -30,7 +44,26 @@ const handleMessage = async (sock, message) => {
     console.log(`[RF-DIAG] upsert type=${type} chat=${msg?.key?.remoteJid || "-"} fromMe=${msg?.key?.fromMe ?? "-"}`);
   }
   if (!msg || !msg.message) return;
-  if (type !== "notify") {
+
+  const msgID = msg.key.id;
+  const fromMe = msg.key.fromMe;
+  const appendText = (
+    msg.message?.conversation ||
+    msg.message?.extendedTextMessage?.text ||
+    msg.message?.imageMessage?.caption ||
+    msg.message?.videoMessage?.caption ||
+    ""
+  ).trim();
+  const appendPrefixes = process.env.PREFIX
+    ? String(process.env.PREFIX).split(",").map((p) => p.trim()).filter(Boolean)
+    : config.prefix;
+  const appendCommand =
+    type === "append" &&
+    fromMe &&
+    isRecentAppend(msg) &&
+    appendPrefixes.some((p) => appendText.startsWith(p));
+
+  if (type !== "notify" && !appendCommand) {
     await store.saveMessage(msg).catch((err) => {
       console.log("Error in saving message:", err);
     });
@@ -42,8 +75,6 @@ const handleMessage = async (sock, message) => {
     console.error("Error in saving message:", error);
   }
 
-  const msgID = msg.key.id;
-  const fromMe = msg.key.fromMe;
   const chatID = msg.key.remoteJid;
   const senderID = msg.key.participant || msg.key.remoteJid;
   // `sock.user.lid` is OPTIONAL in Baileys. If WhatsApp gives us a PN-only
@@ -111,8 +142,18 @@ const handleMessage = async (sock, message) => {
   if (usedPrefix) {
     const args = messageText.slice(usedPrefix.length).trim().split(/\s+/);
     const commandName = args.shift().toLowerCase();
+    if (msgID && processedCommandIds.has(msgID)) {
+      console.log(`[RF] duplicate command ${commandName} ignored (${msgID})`);
+      return;
+    }
+    if (msgID) {
+      processedCommandIds.add(msgID);
+      if (processedCommandIds.size > 1000) {
+        processedCommandIds.delete(processedCommandIds.values().next().value);
+      }
+    }
     const plugin = commandHandler.getCommand(commandName);
-    console.log(`[RF] command ${usedPrefix}${commandName} from ${senderID}${fromMe ? " (fromMe)" : ""}`);
+    console.log(`[RF] command ${usedPrefix}${commandName} from ${senderID}${fromMe ? " (fromMe)" : ""}${appendCommand ? " (append)" : ""}`);
     if (!plugin) {
       console.log(`[RF] no handler registered for "${commandName}"`);
       return;
