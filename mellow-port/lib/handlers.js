@@ -15,7 +15,12 @@ import p from "../package.json" with { type: "json" };
 import { handleLinkDetection } from "../plugins/antilink.js";
 import { handleStatusUpdates } from "../plugins/autostatus.js";
 
-console.log("[RF] handler hotfix 10.24 active");
+console.log("[RF] handler hotfix 10.25 active");
+
+// Command-path diagnostics are useful when debugging delivery/permissions, but
+// they turn every ignored group command into console noise. Set RF_DIAG=1 in
+// config.env to bring the full [RF-IN]/[RF] command trace back.
+const RF_DIAG = process.env.RF_DIAG === "1";
 
 const emojiValue = process.env.REACT_EMOJI || config.reactEmoji || "";
 let reactEmoji = Array.from(emojiValue)[0] || null;
@@ -40,7 +45,7 @@ const isRecentAppend = (msg) => {
 const handleMessage = async (sock, message) => {
   const { messages, type } = message;
   const msg = messages[0];
-  if (process.env.RF_DIAG === "1") {
+  if (RF_DIAG) {
     console.log(`[RF-DIAG] upsert type=${type} chat=${msg?.key?.remoteJid || "-"} fromMe=${msg?.key?.fromMe ?? "-"}`);
   }
   if (!msg || !msg.message) return;
@@ -143,7 +148,7 @@ const handleMessage = async (sock, message) => {
     const args = messageText.slice(usedPrefix.length).trim().split(/\s+/);
     const commandName = args.shift().toLowerCase();
     if (msgID && processedCommandIds.has(msgID)) {
-      console.log(`[RF] duplicate command ${commandName} ignored (${msgID})`);
+      if (RF_DIAG) console.log(`[RF] duplicate command ${commandName} ignored (${msgID})`);
       return;
     }
     if (msgID) {
@@ -153,9 +158,9 @@ const handleMessage = async (sock, message) => {
       }
     }
     const plugin = commandHandler.getCommand(commandName);
-    console.log(`[RF] command ${usedPrefix}${commandName} from ${senderID}${fromMe ? " (fromMe)" : ""}${appendCommand ? " (append)" : ""}`);
+    if (RF_DIAG) console.log(`[RF] command ${usedPrefix}${commandName} from ${senderID}${fromMe ? " (fromMe)" : ""}${appendCommand ? " (append)" : ""}`);
     if (!plugin) {
-      console.log(`[RF] no handler registered for "${commandName}"`);
+      if (RF_DIAG) console.log(`[RF] no handler registered for "${commandName}"`);
       return;
     }
     const { command } = plugin;
@@ -191,9 +196,9 @@ const handleMessage = async (sock, message) => {
       return sock.sendMessage(chatID, { text: "That one's owner-only." });
     }
     const isPublicAndEnabled = chatIDisGroup && isEnabled(chatID, commandName);
-    console.log(`[RF] ${commandName}: owner=${isOwner} sudo=${isSudoUser} public=${isPublicAndEnabled}`);
+    if (RF_DIAG) console.log(`[RF] ${commandName}: owner=${isOwner} sudo=${isSudoUser} public=${isPublicAndEnabled}`);
     if (!isPublicAndEnabled && !isOwner) {
-      console.log(`[RF] ignored ${commandName}: sender is not owner/sudo and public is off`);
+      if (RF_DIAG) console.log(`[RF] ignored ${commandName}: sender is not owner/sudo and public is off`);
       return;
     }
     await reactToMessage(sock, msg, reactEmoji);

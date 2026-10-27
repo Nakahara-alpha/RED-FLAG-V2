@@ -1165,3 +1165,12 @@ the lyrics command sent TWO messages, antidelete still dead).**
   now `[RF] handler hotfix 10.24 active`. Rebuilt: 245,099 B, 52 entries, 0
   backslashes, SHA256
   `864E3A7C8F9E7554600AE6BF01F10349021CD9A9BC6D869665BB437EF55849E6`.
+
+- Round 10.25 (Oct 27, quiet console): the 10.20 command-path diagnostics were
+  useful for finding the deaf session, but they turned every ignored `.p` from a
+  Pokémon group into three console lines. Gated `[RF-IN]`, `[RF] command`,
+  `[RF] owner/sudo/public`, `[RF] ignored`, `[RF] no handler`, and duplicate
+  warnings behind `RF_DIAG=1`. Default boot is now quiet apart from the
+  `[RF] handler hotfix 10.25 active` and watchdog lines. No relink needed.
+  Rebuilt: 245,317 B, 52 entries, 0 backslashes, SHA256
+  `F938FF61AAADFBD2F8CCE1864CE53BC7143C346921340F09F1D012FDF17B455A`.

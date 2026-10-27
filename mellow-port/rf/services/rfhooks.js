@@ -100,7 +100,7 @@ export async function attachRf(sock) {
         const prefixes = process.env.PREFIX
           ? String(process.env.PREFIX).split(",").map(p => p.trim()).filter(Boolean)
           : [".", "!"];
-        if (prefixes.some(p => text.startsWith(p)) || /^nexus\b/i.test(text.trim())) {
+        if (process.env.RF_DIAG === "1" && (prefixes.some(p => text.startsWith(p)) || /^nexus\b/i.test(text.trim()))) {
           console.log(`[RF-IN] ${ev.type || "-"} chat=${m.key.remoteJid} fromMe=${!!m.key.fromMe} sender=${m.key.participant || m.key.remoteJid} text=${JSON.stringify(text.slice(0, 100))}`);
         }
         let sender = senderPhoneJid(m, sock);
