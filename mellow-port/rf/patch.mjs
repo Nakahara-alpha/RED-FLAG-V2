@@ -16,7 +16,12 @@ import { execSync } from "child_process";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(__dirname, "..");
-export const CORE_FILES = ["index.js", "lib/handlers.js"];
+// index.js is stock + our stamped hook block, so restoring it is safe.
+// lib/handlers.js is NOT restored: it carries the RED FLAG owner/sudo/LID
+// changes. Resetting it here silently reverted the command hotfix on every boot
+// (the old bot still looked "online" because the banner and scheduler are
+// outside this file, but every command died at sock.user.lid.split()).
+export const CORE_FILES = ["index.js"];
 
 const HOOKS_BLOCK = [
   ``,

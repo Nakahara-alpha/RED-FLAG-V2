@@ -1075,3 +1075,18 @@ the lyrics command sent TWO messages, antidelete still dead).**
   for `[RF] command ping` vs no log at all. No log means the socket/handler is
   not receiving; a log with `ignored` means owner/public gating; `no handler`
   means the command registry did not load.
+
+- Round 10.18 (Oct 27, boot log review): found why the 10.17 hotfix vanished.
+  `rf/patch.mjs` `restore(true)` ran `git checkout -- index.js lib/handlers.js`
+  on every boot, silently resetting `lib/handlers.js` to stock **before** the
+  WAKE_BLOCK was re-stamped. The 22:30 log shows exactly that sequence:
+  `[RF-PATCH] ✓ ... (lib/handlers.js) — applied` then
+  `[RF-BRAND] ✓ lib/handlers.js — branded (1)`. The safe bot-ID / owner fallback
+  / command logs were gone, so commands were still hitting stock behavior while
+  the banner and scheduler kept working. Changed `CORE_FILES` to `["index.js"]`
+  only; `lib/handlers.js` is now the authoritative RF file and is not reset.
+  The boot still strips/re-adds the NEXUS wake block. Rebuilt zip: 239,472 B,
+  51 entries, 0 backslashes, SHA256
+  `926174757C3708B3355C2D2A935DAA3CB19146617EB6E91EE5480F15950A516C`.
+  Users MUST re-extract the zip (not just restart) because the previous boot
+  already reverted the server's handlers file.
