@@ -1090,3 +1090,17 @@ the lyrics command sent TWO messages, antidelete still dead).**
   `926174757C3708B3355C2D2A935DAA3CB19146617EB6E91EE5480F15950A516C`.
   Users MUST re-extract the zip (not just restart) because the previous boot
   already reverted the server's handlers file.
+
+- Round 10.19 (Oct 27, "files not overwritten"): found the real packaging bug.
+  `rf/patch.mjs` was NEVER in the zip - the build script's 49-file list omitted
+  it. So the server kept its old patcher, which still ran
+  `git checkout -- index.js lib/handlers.js` on every boot. Extracting the zip
+  did overwrite `lib/handlers.js`, but the next boot reset it to stock again,
+  making it look like the unarchive did nothing. Added `rf/patch.mjs` to the
+  build list, manifest and verifier. The zip now carries 50 product files (52
+  entries with container-index.js + manifest); `rf/patch.mjs` contains
+  `CORE_FILES = ["index.js"]`. Rebuilt: 242,092 B, 52 entries, 0 backslashes,
+  SHA256 `6AD37B49FE1BE3F850DE609AA2F62D3662BF693231792CDBF10A00DA4D39AF28`.
+  Deployment note added: extract INSIDE `/home/container/mellow-md/` (the zip has
+  no top-level folder), and verify `rf/patch.mjs` + `lib/handlers.js` in Files
+  before restarting.
