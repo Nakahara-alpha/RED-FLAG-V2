@@ -1145,3 +1145,13 @@ the lyrics command sent TWO messages, antidelete still dead).**
   `[RF] handler hotfix 10.22 active`. Rebuilt: 244,829 B, 52 entries, 0
   backslashes, SHA256
   `65F6B89248FCF274D400FF2EA63C04CEDC5AEE41866D38C2780A9F00832A56AB`.
+
+- Round 10.23 (Oct 27, NEXUS intro): the owner's chat history shows `.aimodel
+  provider claude` and two NEXUS replies at 9:37-9:38 pm on Oct 26, then total
+  silence from 9:40 onward across every chat. That timeline confirms the bot was
+  receiving normally until it went deaf; the intro request is unrelated to the
+  silence. Implemented the requested split: `nexus` with no request keeps the
+  owner's original "assistant brain" intro; every non-owner (including sudo)
+  gets the henchman line. Boot marker now `[RF] handler hotfix 10.23 active`.
+  Rebuilt: 245,124 B, 52 entries, 0 backslashes, SHA256
+  `731B82D9A9B649A6A1C364B1EE766F9F889CF747F9E4E609087D9FE1629A0698`.

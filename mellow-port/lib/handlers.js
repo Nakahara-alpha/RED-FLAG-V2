@@ -15,7 +15,7 @@ import p from "../package.json" with { type: "json" };
 import { handleLinkDetection } from "../plugins/antilink.js";
 import { handleStatusUpdates } from "../plugins/autostatus.js";
 
-console.log("[RF] handler hotfix 10.22 active");
+console.log("[RF] handler hotfix 10.23 active");
 
 const emojiValue = process.env.REACT_EMOJI || config.reactEmoji || "";
 let reactEmoji = Array.from(emojiValue)[0] || null;

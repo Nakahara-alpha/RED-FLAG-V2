@@ -285,6 +285,12 @@ async function handleNexus(sock, msg, args, mellow) {
 
   const text = args.join(' ').trim();
   if (!text) {
+    if (!isOwnerMsg(msg, sock)) {
+      return reply(sock, msg,
+        `⚡ You dare summon me — the henchman and humble servant of the supreme 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺?\n\n` +
+        `State your business after my name… or forever begone.\n\n` +
+        `_Example: *nexus what's the weather?*_`);
+    }
     return reply(sock, msg,
       `⚡ *NEXUS* — your assistant brain. Talk to me normally, no prefix needed. ` +
       `Reminders, notes, music, stickers, group admin — just say what you need.\n\n` +
