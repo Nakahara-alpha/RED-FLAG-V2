@@ -1053,3 +1053,22 @@ the lyrics command sent TWO messages, antidelete still dead).**
   (51 entries = 49 product files + container-index.js + manifest), SHA256
   `6611AAD6655FD9F77ADE7E158FB43FB418ADB28ACE3F685891D4D7C28840971C`.
   NOT YET DEPLOYED. Unported commands can be added back as they are ported.
+
+- Round 10.17 (Oct 27, "online but ignores every command"): fixed the most
+  likely silent-drop bug in `lib/handlers.js`. Stock Mellow built `botID` with
+  `sock.user.lid.split(":")[0]`; `lid` is optional in Baileys. On a PN-only
+  session or a reconnect that omits it, that line throws before prefix parsing,
+  so every incoming command dies while the connection banner and scheduler keep
+  sending (exactly the reported symptom). Now botID falls back to `sock.user.id`
+  (or the chat JID). Also added `isOwnerMsg()` to the owner gate so a configured
+  `OWNER_NUMBER` / bot LID counts even when `fromMe` is false, and command logs:
+  `[RF] command ...`, `[RF] no handler ...`, `[RF] owner=... sudo=... public=...`,
+  `[RF] ignored ...`; `RF_DIAG=1` logs every upsert. These logs will identify an
+  owner-gate or prefix problem if the crash was not the cause. Zip rebuilt:
+  239,109 B, 51 entries, 0 backslashes, SHA256
+  `1F088E9A745D08BAFFD7E48F7D3ED0CA9FF0C1CC9C6A2805EB718508C39B4C91`.
+  NOT YET DEPLOYED. If commands still fail after deploy: run
+  `pm2 list`, `pm2 logs mellow --lines 100 --nostream`, send `.ping`, then check
+  for `[RF] command ping` vs no log at all. No log means the socket/handler is
+  not receiving; a log with `ignored` means owner/public gating; `no handler`
+  means the command registry did not load.

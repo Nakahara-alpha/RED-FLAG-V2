@@ -1,6 +1,7 @@
 import { commandHandler } from "./command.js";
 import { isSudo } from "../lib/sudo.js";
 import { sudoBlocked } from "../rf/lib/sudo-guard.js";
+import { isOwnerMsg } from "../rf/lib/helpers.js";
 import config from "../config.js";
 import { clearReact, reactToMessage } from "./index.js";
 import { isEnabled } from "./perm.js";
@@ -23,6 +24,9 @@ if (!reactEmoji || !isEmoji(reactEmoji)) {
 const handleMessage = async (sock, message) => {
   const { messages, type } = message;
   const msg = messages[0];
+  if (process.env.RF_DIAG === "1") {
+    console.log(`[RF-DIAG] upsert type=${type} chat=${msg?.key?.remoteJid || "-"} fromMe=${msg?.key?.fromMe ?? "-"}`);
+  }
   if (!msg || !msg.message) return;
   if (type !== "notify") {
     await store.saveMessage(msg).catch((err) => {
@@ -40,7 +44,14 @@ const handleMessage = async (sock, message) => {
   const fromMe = msg.key.fromMe;
   const chatID = msg.key.remoteJid;
   const senderID = msg.key.participant || msg.key.remoteJid;
-  const botID = sock.user.lid.split(":")[0] + "@lid";
+  // `sock.user.lid` is OPTIONAL in Baileys. If WhatsApp gives us a PN-only
+  // session (or a reconnect omits the LID), the old direct `.split()` threw
+  // before prefix parsing, so every incoming command died silently while the
+  // connection banner and scheduler kept working. Fall back to sock.user.id.
+  const rawBotId = sock?.user?.lid || sock?.user?.id || "";
+  const botID = rawBotId
+    ? `${String(rawBotId).split(":")[0].split("@")[0]}${String(rawBotId).includes("@lid") ? "@lid" : "@s.whatsapp.net"}`
+    : chatID;
   const pushname = msg.pushName || "";
   const ctxInfo = msg.message?.extendedTextMessage?.contextInfo;
   const quotedMessage = ctxInfo?.quotedMessage;
@@ -95,7 +106,11 @@ const handleMessage = async (sock, message) => {
     const args = messageText.slice(usedPrefix.length).trim().split(/\s+/);
     const commandName = args.shift().toLowerCase();
     const plugin = commandHandler.getCommand(commandName);
-    if (!plugin) return;
+    console.log(`[RF] command ${usedPrefix}${commandName} from ${senderID}${fromMe ? " (fromMe)" : ""}`);
+    if (!plugin) {
+      console.log(`[RF] no handler registered for "${commandName}"`);
+      return;
+    }
     const { command } = plugin;
     // RED FLAG: sudo.json may hold one address form while this chat uses the
     // other (@lid vs @s.whatsapp.net) — match across both so a real sudo is
@@ -116,7 +131,12 @@ const handleMessage = async (sock, message) => {
         }
       } catch { /* mapping unavailable — exact match only */ }
     }
-    const isOwner = fromMe || isSudoUser;
+    // The bot usually runs on the owner's own account, so fromMe is enough. But
+    // a secondary OWNER_NUMBER (or a LID-addressed message) must also count, or
+    // every command from that phone is silently dropped.
+    let configuredOwner = false;
+    try { configuredOwner = isOwnerMsg(msg, sock); } catch { /* never block commands */ }
+    const isOwner = fromMe || isSudoUser || configuredOwner;
     // RED FLAG: sudo is a helper role, not a co-owner. Group-destructive moves
     // (kick/promote/mute/rename/…) and bot-security commands (setsudo, vars,
     // plugins, restart, block/unblock, …) stay with the real owner alone.
@@ -124,7 +144,11 @@ const handleMessage = async (sock, message) => {
       return sock.sendMessage(chatID, { text: "That one's owner-only." });
     }
     const isPublicAndEnabled = chatIDisGroup && isEnabled(chatID, commandName);
-    if (!isPublicAndEnabled && !isOwner) return;
+    console.log(`[RF] ${commandName}: owner=${isOwner} sudo=${isSudoUser} public=${isPublicAndEnabled}`);
+    if (!isPublicAndEnabled && !isOwner) {
+      console.log(`[RF] ignored ${commandName}: sender is not owner/sudo and public is off`);
+      return;
+    }
     await reactToMessage(sock, msg, reactEmoji);
     try {
       await command.execute(sock, msg, args, mellow);
