@@ -1155,3 +1155,13 @@ the lyrics command sent TWO messages, antidelete still dead).**
   gets the henchman line. Boot marker now `[RF] handler hotfix 10.23 active`.
   Rebuilt: 245,124 B, 52 entries, 0 backslashes, SHA256
   `731B82D9A9B649A6A1C364B1EE766F9F889CF747F9E4E609087D9FE1629A0698`.
+
+- Round 10.24 (Oct 27, intro polish): removed the example line from the
+  non-owner NEXUS intro at the owner's request. The intro now ends at
+  "State your business after my name… or forever begone." Timeline re-read:
+  the 9:38 pm "Whenever someone…" message did not start with `nexus`, so the
+  wake-word path correctly ignored it; the 9:40 pm message did start with
+  `nexus` and got no reply, which is where the actual silence began. Boot marker
+  now `[RF] handler hotfix 10.24 active`. Rebuilt: 245,099 B, 52 entries, 0
+  backslashes, SHA256
+  `864E3A7C8F9E7554600AE6BF01F10349021CD9A9BC6D869665BB437EF55849E6`.
