@@ -15,6 +15,8 @@ import p from "../package.json" with { type: "json" };
 import { handleLinkDetection } from "../plugins/antilink.js";
 import { handleStatusUpdates } from "../plugins/autostatus.js";
 
+console.log("[RF] handler hotfix 10.20 active");
+
 const emojiValue = process.env.REACT_EMOJI || config.reactEmoji || "";
 let reactEmoji = Array.from(emojiValue)[0] || null;
 if (!reactEmoji || !isEmoji(reactEmoji)) {
@@ -71,7 +73,11 @@ const handleMessage = async (sock, message) => {
   const messageText = text.trim();
 
   if (chatIDisGroup) {
-    await handleLinkDetection(sock, chatID, senderID, messageText, msgID, botID);
+    try {
+      await handleLinkDetection(sock, chatID, senderID, messageText, msgID, botID);
+    } catch (e) {
+      console.error("[RF] antilink check failed:", e.message);
+    }
   }
 
   if (msg.message.protocolMessage?.type === 0) {

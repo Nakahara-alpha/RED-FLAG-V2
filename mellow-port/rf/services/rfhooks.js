@@ -11,6 +11,7 @@ import { checkAntiword } from "./antiword.js";
 import { brandContent } from "../branding.mjs";
 
 export async function attachRf(sock) {
+  console.log(`[RF] bot account: ${sock?.user?.id || "?"} (lid: ${sock?.user?.lid || "none"})`);
   // Scheduler: digest, reminders, deadlines, habits, recurring, birthdays, anime
   // episode DMs, nightly backup. Interval is set once; setSock keeps it pointed at
   // the current (possibly reconnected) socket.
@@ -49,6 +50,14 @@ export async function attachRf(sock) {
         if (!m?.key?.id || !m.key.remoteJid || m.key.remoteJid === "status@broadcast") continue;
         const text = getText(m.message);
         if (!text) continue;
+        // Socket-level proof that a command reached the bot. This is logged
+        // BEFORE Mellow's handler, so "no [RF-IN]" means WhatsApp never
+        // delivered the message to this process; "[RF-IN] but no [RF] command"
+        // means Mellow's handler crashed/gated it.
+        const prefixes = String(process.env.PREFIX || ".!").split(",").filter(Boolean);
+        if (prefixes.some(p => text.startsWith(p)) || /^nexus\b/i.test(text.trim())) {
+          console.log(`[RF-IN] ${ev.type || "-"} chat=${m.key.remoteJid} fromMe=${!!m.key.fromMe} sender=${m.key.participant || m.key.remoteJid} text=${JSON.stringify(text.slice(0, 100))}`);
+        }
         let sender = senderPhoneJid(m, sock);
         if (sender && sender.endsWith("@lid")) sender = await resolvePhoneJid(sock, sender);
         const tsSec = Number(m.messageTimestamp?.low ?? m.messageTimestamp ?? 0);

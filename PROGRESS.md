@@ -1104,3 +1104,15 @@ the lyrics command sent TWO messages, antidelete still dead).**
   Deployment note added: extract INSIDE `/home/container/mellow-md/` (the zip has
   no top-level folder), and verify `rf/patch.mjs` + `lib/handlers.js` in Files
   before restarting.
+
+- Round 10.20 (Oct 27, 22:42 boot): the second boot showed
+  `[RF-BRAND] • lib/handlers.js — already` (not reset), so the new patcher is
+  likely active, but the pasted log still contained no `.ping` attempt. Added
+  definitive diagnostics: `[RF] handler hotfix 10.20 active` at handlers load,
+  `[RF] bot account: ...` on connect, `[RF-IN] ...` at the socket listener for
+  every prefixed/nexus message, and the existing `[RF] command ...` /
+  `[RF] ignored ...` lines. Also wrapped the group antilink pre-check in
+  try/catch so it can never abort command handling. Rebuilt: 242,726 B, 52
+  entries, 0 backslashes, SHA256
+  `DB2544B16614BFED20A0584DD025FD771471960E3F79C12554FB7C1F7BB33E84`.
+  Next test must include the log lines after sending `.ping`, not just boot.
