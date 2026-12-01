@@ -94,7 +94,7 @@ const SECTIONS = [
   ['⬇️', 'DOWNLOADS', [
     ['play', 'play <song or link>', 'Search & send a song as audio', 'play burna boy last last', ['song', 'music']],
     ['ytv', 'ytv <song/video name or YouTube link>', 'Search & send a YouTube video', 'ytv あぶく', ['video', 'ytvideo']],
-    ['tiktok', 'tiktok <link>', 'TikTok, no watermark', 'tiktok https://tiktok.com/…', ['ttdl', 'tt-dl']],
+    ['tiktok', 'tiktok <link | words> · tiktok search <words> · tiktok <n>', 'TikTok by link or search, no watermark', 'tiktok burna boy last last dance', ['ttdl', 'tt-dl']],
     ['ig', 'ig <link>', 'Instagram post/reel', 'ig https://instagram.com/…', ['insta']],
   ]],
   ['🔔', 'TRACKERS & DAILY', [

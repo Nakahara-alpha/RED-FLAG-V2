@@ -41,3 +41,19 @@ session/, databases) and restart.
 48/48 tests (`node --experimental-vm-modules --test mellow-port/tests/*.test.mjs`).
 Not live-tested. TikWM can't be reached from the build sandbox, so the actual
 cause of the live failure is unconfirmed. The fallback chain covers it.
+
+## TikTok search
+- `.tiktok <words>`: searches TikTok and sends the top match. It shows the same
+  card as `.play`/`.ytv` (cover, caption, @user, length) and then the video. If the
+  top result won't download, it tries the next two.
+- `.tiktok search <words>`: lists up to 8 results. Then `.tiktok 2` downloads #2
+  (remembered per chat for 10 minutes).
+- Links work exactly as before and are never searched.
+- Search source: TikWM's feed search (`/api/feed/search`, keywords + count; free
+  tier ~1 request/s, queued). If TikWM fails or is blocked, it falls back to Bing's
+  index of `tiktok.com/@user/video/…` links. The found video is sent from TikWM's
+  direct file when available, otherwise via the normal gallery-dl → yt-dlp →
+  TikWM → ruhend chain.
+- NEXUS: "send me a tiktok of …" → `tiktok <words>`.
+- If nothing is found, the console logs `[RF] tiktok search "<q>" found nothing — tikwm: … | bing: …`.
+- Not live-tested: TikWM and Bing can't be reached from the build sandbox.

@@ -1266,3 +1266,6 @@ Deploy instructions: mellow-port/LAUNCHER-RECOVERY.md. NOT DEPLOYED: replace
 
 - New plugin (the old one was a server-only `.plugin` install; ours replaces any `ttt`/`tictactoe`/`xo`/`tic`/`tictac` command 6 s after boot). Engine `rf/lib/ttt-engine.js`: n×n, k-in-a-row (3×3/4×4/5×5), AI easy/medium/hard/impossible (exact minimax on 3×3 — proven never to lose vs all 533 lines; depth-limited alpha-beta on big boards, ≤130 ms).
 - `rf/commands/ttt.js`: challenges (@mention / reply / DM pvp, accept/decline), open lobbies (join), vs NEXUS (second = NEXUS opens), plain-number moves via rfhooks, wrong-turn/taken guards, 3-min turn timeout with warning, resign/owner cancel, rematch with swapped sides, `ttt_stats` table + `.ttt stats` / `.ttt top`. Menu 🎮 GAMES; NEXUS hint. Tests 98/98.
+
+## 2026-12-01 — TikTok search
+- `plugins/rf-tiktok.js`: `.tiktok <words>` (top match, card + video, tries next 2 on failure), `.tiktok search <words>` (list of 8) + `.tiktok <n>` (per-chat, 10 min). TikWM `/api/feed/search` primary, Bing `site:tiktok.com` fallback; download via TikWM direct file or the existing chain. NEXUS hint. Tests 102/102. Not live-tested.

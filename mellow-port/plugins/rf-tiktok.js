@@ -8,6 +8,7 @@
 // real bytes instead of an expiring hotlink), and supports both video and
 // photo-slideshow posts.
 import fs from "fs";
+import { BOT_NAME } from "../rf/lib/media-card.js";
 import path from "path";
 import {
   getText, fetchJson, fetchBuffer, quotedInfo,
@@ -196,7 +197,7 @@ export async function downloadTikTok(sock, chatId, msg, url, deps = {}) {
   const gallery = deps.galleryFiles || galleryFiles;
   const ruhend = deps.ruhendLookup || ruhendLookup;
   const failures = [];
-  const caption = "🎵 TikTok";
+  const caption = deps.caption || "🎵 TikTok";
 
   // 1) gallery-dl (videos and photo posts).
   try {
@@ -228,7 +229,7 @@ export async function downloadTikTok(sock, chatId, msg, url, deps = {}) {
   try {
     const data = await lookup(url);
     const title = cleanTitle(data);
-    const cap = title ? `🎵 ${title}` : caption;
+    const cap = deps.caption || (title ? `🎵 ${title}` : caption);
     const images = (Array.isArray(data.images) ? data.images : [])
       .map((item) => absoluteTikwm(typeof item === "string" ? item : item?.url))
       .filter(Boolean)
@@ -250,34 +251,163 @@ export async function downloadTikTok(sock, chatId, msg, url, deps = {}) {
   return false;
 }
 
-const command = {
-  name: "tiktok",
-  description: "Download a TikTok video or photo post",
-  category: "Downloaders",
-  usage: "tiktok <TikTok URL> (or reply to a message containing the link)",
-  aliases: ["ttdl", "tt-dl", "tiktokdl", "tiktokdownload"],
-  execute: async (sock, msg, args = [], mellow = {}) => {
-    const chatId = mellow.chatID || msg.key.remoteJid;
-    const quoted = mellow.quotedMessage
-      ? (mellow.quotedLink || mellow.quotedMessageText || getText(mellow.quotedMessage))
-      : (quotedInfo(msg)?.message ? getText(quotedInfo(msg).message) : "");
-    const hinted = args.join(" ").trim();
-    const url = extractTikTokUrl(hinted) || extractTikTokUrl(quoted);
+// ── search ───────────────────────────────────────────────────────────────────
+// TikTok has no public search API. TikWM's feed search (keywords, up to 30
+// results) is the primary source; if it is down or blocked, Bing's index of
+// tiktok.com video links is the fallback. Whatever is found is downloaded by
+// the normal chain above.
+const lastSearch = new Map(); // chatId → { at, results }
+const SEARCH_TTL_MS = 10 * 60 * 1000;
+const fmtDuration = (s) => (Number(s) > 0 ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}` : "");
+const cleanCaption = (t) => {
+  const text = String(t || "").replace(/\s+/g, " ").trim();
+  const noTags = text.replace(/(^|\s)#[^\s#]+/g, "").replace(/\s+/g, " ").trim();
+  const out = noTags || text || "TikTok video";
+  return out.length > 90 ? `${out.slice(0, 89).replace(/\s+\S*$/, "")}…` : out;
+};
 
-    if (!url) {
-      await sock.sendMessage(chatId, {
-        text: "🎵 Send a TikTok link, or reply to one with *.tiktok*.\nExample: .tiktok https://vm.tiktok.com/xxxxxx/",
-      }, { quoted: msg });
+export async function tikwmSearch(query, count = 8, { fetchJsonFn = fetchJson } = {}) {
+  return serialise(async () => {
+    const url = `${TIKWM_API}feed/search?keywords=${encodeURIComponent(query)}&count=${count}&cursor=0&web=1&hd=1`;
+    const j = await fetchJsonFn(url, { headers: { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36", referer: "https://www.tikwm.com/" } }, 15000);
+    if (j?.code !== 0) throw new Error(j?.msg || "TikWM search failed");
+    return (j.data?.videos || []).map((v) => {
+      const id = String(v.video_id || v.id || "");
+      const user = v.author?.unique_id || "";
+      return {
+        url: id ? `https://www.tiktok.com/@${user || "tiktok"}/video/${id}` : null,
+        play: absoluteTikwm(v.play || v.wmplay || null),
+        title: cleanCaption(v.title),
+        author: user ? `@${user}` : (v.author?.nickname || ""),
+        duration: Number(v.duration) || 0,
+        cover: absoluteTikwm(v.origin_cover || v.cover || null),
+        images: Array.isArray(v.images) ? v.images.map(absoluteTikwm).filter(Boolean) : [],
+      };
+    }).filter((v) => v.url);
+  });
+}
+
+export async function bingTikTokSearch(query, count = 8, { fetchFn = fetch } = {}) {
+  const res = await fetchFn(`https://www.bing.com/search?q=${encodeURIComponent(`site:tiktok.com ${query}`)}&count=30`, {
+    headers: { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36", "accept-language": "en-US,en;q=0.9" },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) throw new Error(`Bing HTTP ${res.status}`);
+  const html = (await res.text()).replace(/&amp;/g, "&");
+  const seen = new Set();
+  const out = [];
+  for (const m of html.matchAll(/https?:\/\/(?:www\.)?tiktok\.com\/@([\w.-]+)\/(video|photo)\/(\d{8,25})/g)) {
+    if (seen.has(m[3])) continue;
+    seen.add(m[3]);
+    out.push({ url: `https://www.tiktok.com/@${m[1]}/${m[2]}/${m[3]}`, play: null, title: "TikTok video", author: `@${m[1]}`, duration: 0, cover: null, images: [] });
+    if (out.length >= count) break;
+  }
+  return out;
+}
+
+/** Search TikTok: TikWM first, Bing as the fallback. */
+export async function searchTikTok(query, count = 8, deps = {}) {
+  const errors = [];
+  try {
+    const r = await (deps.tikwmSearch || tikwmSearch)(query, count);
+    if (r.length) return r;
+    errors.push("tikwm: no results");
+  } catch (e) { errors.push(`tikwm: ${e.message}`); }
+  try {
+    const r = await (deps.bingTikTokSearch || bingTikTokSearch)(query, count);
+    if (r.length) return r;
+    errors.push("bing: no results");
+  } catch (e) { errors.push(`bing: ${e.message}`); }
+  console.error(`[RF] tiktok search "${query}" found nothing — ${errors.join(" | ")}`);
+  return [];
+}
+
+/** The card sent before a searched video (same style as .play / .ytv). */
+export function tiktokCard(v) {
+  const rows = [`*${v.title}*`, v.author && `👤 ${v.author}`, v.duration && `⏱️ ${fmtDuration(v.duration)}`].filter(Boolean);
+  const box = rows.map((r, i) => `${rows.length === 1 ? "▸" : i === 0 ? "┏" : i === rows.length - 1 ? "┗" : "┣"} ${r}`);
+  return ["🎵 *Downloading…*", "", ...box, "", `*© ${BOT_NAME()}*`].join("\n");
+}
+
+/** Send one search result: card, then the video (TikWM's direct link first, then the full chain). */
+async function sendResult(sock, chatId, msg, v, deps = {}) {
+  const card = tiktokCard(v);
+  let cover = null;
+  if (v.cover) { try { cover = await fetchBuffer(v.cover, 20000, 5 * 1024 * 1024); } catch { cover = null; } }
+  await sock.sendMessage(chatId, cover?.length ? { image: cover, caption: card } : { text: card }, { quoted: msg });
+  const caption = `*${v.title}*${v.author ? ` · ${v.author}` : ""}`;
+  if (v.images?.length && await sendImages(sock, chatId, msg, v.images.slice(0, MAX_IMAGES), caption)) return true;
+  if (v.play && await sendVideo(sock, chatId, msg, v.play, caption)) return true;
+  return (deps.downloadTikTok || downloadTikTok)(sock, chatId, msg, v.url, { ...deps, caption });
+}
+
+export async function handleTiktok(sock, msg, args = [], mellow = {}, deps = {}) {
+  const chatId = mellow.chatID || msg.key.remoteJid;
+  const quoted = mellow.quotedMessage
+    ? (mellow.quotedLink || mellow.quotedMessageText || getText(mellow.quotedMessage))
+    : (quotedInfo(msg)?.message ? getText(quotedInfo(msg).message) : "");
+  const hinted = args.join(" ").trim();
+  const url = extractTikTokUrl(hinted) || extractTikTokUrl(quoted);
+  const failText = "🎵 TikTok download failed on every downloader — the post may be private, deleted or region-locked. The console has the exact reason ([RF] tiktok failed …).";
+
+  if (url) {
+    const ok = await (deps.downloadTikTok || downloadTikTok)(sock, chatId, msg, url);
+    if (!ok) await sock.sendMessage(chatId, { text: failText }, { quoted: msg });
+    return;
+  }
+
+  // ".tiktok 2" → result #2 of this chat's last search
+  if (/^\d{1,2}$/.test(hinted)) {
+    const last = lastSearch.get(chatId);
+    const v = last && Date.now() - last.at < SEARCH_TTL_MS ? last.results[Number(hinted) - 1] : null;
+    if (!v) {
+      await sock.sendMessage(chatId, { text: `🎵 No recent search here with a #${hinted}. Try *.tiktok search <words>* first.` }, { quoted: msg });
       return;
     }
+    if (!(await sendResult(sock, chatId, msg, v, deps))) await sock.sendMessage(chatId, { text: failText }, { quoted: msg });
+    return;
+  }
 
-    const ok = await downloadTikTok(sock, chatId, msg, url);
-    if (!ok) {
-      await sock.sendMessage(chatId, {
-        text: "🎵 TikTok download failed on every downloader — the post may be private, deleted or region-locked. The console has the exact reason ([RF] tiktok failed …).",
-      }, { quoted: msg });
-    }
-  },
+  const listMode = /^(search|find|list|s)$/i.test(args[0] || "");
+  const query = (listMode ? args.slice(1).join(" ") : hinted) || (!listMode && !hinted ? String(quoted || "").trim() : "");
+  if (!query) {
+    await sock.sendMessage(chatId, {
+      text: "🎵 *TikTok*\n\n" +
+        "┣ `.tiktok <link>` — download (or reply to a link)\n" +
+        "┣ `.tiktok <words>` — search and send the top video\n" +
+        "┗ `.tiktok search <words>` — list results, then `.tiktok 2` to grab #2",
+    }, { quoted: msg });
+    return;
+  }
+
+  const results = await (deps.searchTikTok || searchTikTok)(query, listMode ? 8 : 5, deps);
+  if (!results.length) {
+    await sock.sendMessage(chatId, { text: `🎵 No TikToks found for "${query}".` }, { quoted: msg });
+    return;
+  }
+  lastSearch.set(chatId, { at: Date.now(), results });
+
+  if (listMode) {
+    const lines = results.map((v, i) => `${i + 1}. *${v.title}*${v.author ? ` · ${v.author}` : ""}${v.duration ? ` · ${fmtDuration(v.duration)}` : ""}`);
+    await sock.sendMessage(chatId, {
+      text: [`🔎 *TikTok* — "${query}"`, "", ...lines, "", `Send *.tiktok <number>* to download one.`, "", `*© ${BOT_NAME()}*`].join("\n"),
+    }, { quoted: msg });
+    return;
+  }
+  // Top result; if it fails to download, try the next two before giving up.
+  for (const v of results.slice(0, 3)) {
+    if (await sendResult(sock, chatId, msg, v, deps)) return;
+  }
+  await sock.sendMessage(chatId, { text: failText }, { quoted: msg });
+}
+
+const command = {
+  name: "tiktok",
+  description: "Download a TikTok by link, or search TikTok by words",
+  category: "Downloaders",
+  usage: "tiktok <link | words> · tiktok search <words> · tiktok <number>",
+  aliases: ["ttdl", "tt-dl", "tiktokdl", "tiktokdownload"],
+  execute: (sock, msg, args = [], mellow = {}) => handleTiktok(sock, msg, args, mellow),
 };
 
 export default command;

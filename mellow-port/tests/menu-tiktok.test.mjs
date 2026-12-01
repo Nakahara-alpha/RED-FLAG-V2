@@ -148,3 +148,68 @@ test('gallery-dl covers posts the others miss, and total failure is logged with 
   assert.equal(f.sent.length, 0);
   assert.match(f.logs.join('\n'), /gallery-dl: gallery-dl was not installed \| yt-dlp: Unsupported URL \| tikwm: busy \| ruhend: no video/);
 });
+
+// ── TikTok search ────────────────────────────────────────────────────────────
+test('TikWM search results become clean, downloadable entries', async () => {
+  const { mod } = await tiktokModule();
+  let asked;
+  const res = await mod.tikwmSearch('burna boy dance', 5, { fetchJsonFn: async (u) => { asked = u; return { code: 0, data: { videos: [
+    { video_id: '7300000000000000001', title: 'Last Last challenge 🔥 #burnaboy #fyp', play: '/video/media/play/1.mp4', duration: 23, origin_cover: '/c/1.jpg', author: { unique_id: 'dancer1', nickname: 'D' } },
+    { video_id: '7300000000000000002', title: '#justtags #only', play: 'https://cdn/2.mp4', duration: 75, author: { unique_id: '' } },
+  ] } }; } });
+  assert.match(asked, /feed\/search\?keywords=burna%20boy%20dance&count=5/);
+  assert.deepEqual(plain(res[0]), { url: 'https://www.tiktok.com/@dancer1/video/7300000000000000001', play: 'https://www.tikwm.com/video/media/play/1.mp4', title: 'Last Last challenge 🔥', author: '@dancer1', duration: 23, cover: 'https://www.tikwm.com/c/1.jpg', images: [] });
+  assert.equal(res[1].title, '#justtags #only'); // hashtags-only captions are kept rather than left blank
+  await assert.rejects(mod.tikwmSearch('x', 5, { fetchJsonFn: async () => ({ code: -1, msg: 'Free Api Limit' }) }), /Free Api Limit/);
+});
+
+test('Bing fallback pulls tiktok video links out of the results page', async () => {
+  const { mod } = await tiktokModule();
+  const html = '<a href="https://www.tiktok.com/@a.b/video/7311111111111111111?lang=en">x</a> <a href="https://www.tiktok.com/@a.b/video/7311111111111111111">dup</a> <a href="https://tiktok.com/@c_d/photo/7322222222222222222">y</a> <a href="https://www.tiktok.com/tag/x">tag</a>';
+  const res = await mod.bingTikTokSearch('q', 8, { fetchFn: async (u) => { assert.match(u, /site%3Atiktok\.com%20q/); return { ok: true, text: async () => html }; } });
+  assert.deepEqual(plain(res.map(r => r.url)), ['https://www.tiktok.com/@a.b/video/7311111111111111111', 'https://www.tiktok.com/@c_d/photo/7322222222222222222']);
+  const both = await mod.searchTikTok('q', 8, { tikwmSearch: async () => { throw new Error('blocked'); }, bingTikTokSearch: async () => res });
+  assert.equal(both.length, 2);
+});
+
+test('.tiktok <words> sends a card then the top video; search lists, .tiktok <n> grabs one', async () => {
+  const h = await tiktokModule();
+  const results = [
+    { url: 'https://www.tiktok.com/@a/video/1', play: 'https://cdn/1.mp4', title: 'First clip', author: '@a', duration: 23, cover: 'https://cdn/c1.jpg', images: [] },
+    { url: 'https://www.tiktok.com/@b/video/2', play: null, title: 'Second clip', author: '@b', duration: 61, cover: null, images: [] },
+  ];
+  const chained = [];
+  const deps = { searchTikTok: async () => results, downloadTikTok: async (_s, _c, _m, url, d) => { chained.push([url, d.caption]); return true; } };
+  const msg = { key: { remoteJid: 'chat' } };
+  await h.mod.handleTiktok(h.sock, msg, ['burna', 'boy'], { chatID: 'chat' }, deps);
+  assert.equal(h.sent[0].content.caption, '🎵 *Downloading…*\n\n┏ *First clip*\n┣ 👤 @a\n┗ ⏱️ 0:23\n\n*© 𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2*');
+  assert.equal(h.sent[0].content.image.toString(), 'buf:https://cdn/c1.jpg');
+  assert.equal(h.sent[1].content.video.toString(), 'buf:https://cdn/1.mp4'); // TikWM's direct file
+  assert.equal(h.sent[1].content.caption, '*First clip* · @a');
+
+  h.sent.length = 0;
+  await h.mod.handleTiktok(h.sock, msg, ['search', 'burna', 'boy'], { chatID: 'chat' }, deps);
+  assert.match(h.sent[0].content.text, /🔎 \*TikTok\* — "burna boy"\n\n1\. \*First clip\* · @a · 0:23\n2\. \*Second clip\* · @b · 1:01\n\nSend \*\.tiktok <number>\*/);
+
+  h.sent.length = 0;
+  await h.mod.handleTiktok(h.sock, msg, ['2'], { chatID: 'chat' }, deps);
+  assert.equal(h.sent[0].content.text, '🎵 *Downloading…*\n\n┏ *Second clip*\n┣ 👤 @b\n┗ ⏱️ 1:01\n\n*© 𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2*');
+  assert.deepEqual(plain(chained), [['https://www.tiktok.com/@b/video/2', '*Second clip* · @b']]); // no direct file → full chain
+
+  h.sent.length = 0;
+  await h.mod.handleTiktok(h.sock, msg, ['9'], { chatID: 'other' }, deps);
+  assert.match(h.sent[0].content.text, /No recent search here with a #9/);
+  await h.mod.handleTiktok(h.sock, msg, ['zzz'], { chatID: 'chat' }, { searchTikTok: async () => [] });
+  assert.match(h.sent.at(-1).content.text, /No TikToks found for "zzz"/);
+  await h.mod.handleTiktok(h.sock, msg, [], { chatID: 'chat' }, deps);
+  assert.match(h.sent.at(-1).content.text, /`\.tiktok <words>` — search and send the top video/);
+});
+
+test('links still download directly, never searched', async () => {
+  const h = await tiktokModule();
+  const got = [];
+  await h.mod.handleTiktok(h.sock, { key: { remoteJid: 'c' } }, ['vm.tiktok.com/ZMabc/'], { chatID: 'c' }, {
+    downloadTikTok: async (_s, _c, _m, url) => { got.push(url); return true; }, searchTikTok: async () => { throw new Error('must not search'); },
+  });
+  assert.deepEqual(plain(got), ['https://vm.tiktok.com/ZMabc/']);
+});
