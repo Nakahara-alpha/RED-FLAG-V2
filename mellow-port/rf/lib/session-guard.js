@@ -39,15 +39,20 @@ const warn = (...a) => console.error("[RF-SESSION]", ...a);
 const SAFE_FILE = /^[A-Za-z0-9][A-Za-z0-9._+=@-]*\.json$/;
 export const safeFileName = (name) => SAFE_FILE.test(String(name || "")) && !String(name).includes("..");
 
+/**
+ * Linked = WhatsApp confirmed this device. requestPairingCode() writes a
+ * placeholder `me` before the code is entered, so `me` alone is NOT proof:
+ * a confirmed link also carries `account` (pair-success) or `registered`.
+ */
+export const isLinked = (creds) => Boolean(creds?.me?.id && (creds.account || creds.registered));
+
 /** Parse + check a creds.json text. Returns { ok, creds, reason }. */
 export function checkCreds(text) {
   let creds;
   try { creds = typeof text === "string" ? JSON.parse(text) : text; } catch { return { ok: false, reason: "creds.json is not valid JSON (corrupted)" }; }
   if (!creds || typeof creds !== "object") return { ok: false, reason: "creds.json is empty" };
   for (const k of ["noiseKey", "signedIdentityKey", "signedPreKey"]) if (!creds[k]) return { ok: false, reason: `creds.json is missing ${k}`, creds };
-  // Baileys logs in whenever creds.me is set (it only registers when it isn't);
-  // the `registered` flag Mellow insists on is not what decides it.
-  if (!creds.me?.id) return { ok: false, reason: "session never finished linking", creds, unregistered: true };
+  if (!isLinked(creds)) return { ok: false, reason: "session never finished linking", creds, unregistered: true };
   return { ok: true, creds };
 }
 
@@ -264,7 +269,8 @@ function ownerMismatch(creds) {
  * Returns { ok:true, source:'local'|'snapshot'|'session-id'|'pairing' } or
  *         { ok:false, reason, retryMs } — the caller waits, then restarts.
  */
-export async function prepareSession(sessionID = process.env.SESSION_ID, { root = rootDir(), fetchFn, delays } = {}) {
+export async function prepareSession(sessionID = process.env.SESSION_ID, { root = rootDir(), fetchFn, delays, fetchVersion } = {}) {
+  globalThis.__rfPairing = null; // socket overrides apply to pairing sockets only
   try {
     ensureBackupDir(root);
     const paused = Number(sessionState(root).pausedUntil || 0) - Date.now();
@@ -316,8 +322,14 @@ export async function prepareSession(sessionID = process.env.SESSION_ID, { root 
       }
     }
 
-    if (String(process.env.PAIRING_NUMBER || "").replace(/\D/g, "")) {
-      log("no usable session — will link with a pairing code for PAIRING_NUMBER");
+    const pairNumber = String(process.env.PAIRING_NUMBER || "").replace(/\D/g, "");
+    if (pairNumber) {
+      if (pairNumber.startsWith("0") || pairNumber.length < 10 || pairNumber.length > 15) {
+        return { ok: false, retryMs: 5 * 60 * 1000, reason: `PAIRING_NUMBER "${process.env.PAIRING_NUMBER}" must be the full international number of the phone you'll link from (e.g. 2348012345678 — country code, no leading 0, no +)` };
+      }
+      globalThis.__rfPairing = await pairingSocketOptions({ fetchVersion });
+      log(`no usable session — will link with a pairing code for +${pairNumber} as ${globalThis.__rfPairing.browser[1]} (${globalThis.__rfPairing.browser[0]})` +
+        (globalThis.__rfPairing.version ? `, WhatsApp Web ${globalThis.__rfPairing.version.join(".")}` : ""));
       return { ok: true, source: "pairing" };
     }
     return {
@@ -327,6 +339,23 @@ export async function prepareSession(sessionID = process.env.SESSION_ID, { root 
   } catch (e) {
     return { ok: false, reason: `session check crashed: ${e.message}`, retryMs: 60000 };
   }
+}
+
+// WhatsApp is strict about the companion identity when LINKING. Mellow pairs
+// as Browsers.android("Mellow") = an "other web client" called "Android
+// (Mellow)", a common cause of "Couldn't link device". Pair as a normal desktop
+// Chrome (PAIRING_BROWSER=chrome|safari|edge|firefox) with WhatsApp Web's
+// current version. Stamped into Mellow's socket options by RF-PATCH:socket-health.
+const PAIR_BROWSERS = { chrome: ["Mac OS", "Chrome", "14.4.1"], safari: ["Mac OS", "Safari", "14.4.1"], edge: ["Windows", "Edge", "10.0.22631"], firefox: ["Ubuntu", "Firefox", "22.04.4"] };
+export async function pairingSocketOptions({ fetchVersion } = {}) {
+  const browser = PAIR_BROWSERS[String(process.env.PAIRING_BROWSER || "chrome").toLowerCase()] || PAIR_BROWSERS.chrome;
+  const out = { browser };
+  try {
+    const getVersion = fetchVersion || (async () => (await import("@whiskeysockets/baileys")).fetchLatestWaWebVersion({ signal: AbortSignal.timeout(10000) }));
+    const latest = await Promise.race([getVersion(), new Promise((r) => { setTimeout(() => r(null), 12000).unref?.(); })]);
+    if (Array.isArray(latest?.version) && latest.version.length === 3 && latest.version.every(Number.isFinite)) out.version = latest.version;
+  } catch { /* keep Baileys' bundled version */ }
+  return out;
 }
 
 /** Log why boot can't continue, then exit(1) so PM2 retries later (never `npm stop`). */
@@ -345,18 +374,20 @@ let pairingRequested = null;
 export function attachSessionGuard(sock, state, { root = rootDir(), exit = (c) => process.exit(c) } = {}) {
   const pairNumber = String(process.env.PAIRING_NUMBER || "").replace(/\D/g, "");
   const askCode = async () => {
-    if (pairingRequested === sock || state?.creds?.me?.id || !pairNumber) return;
+    if (pairingRequested === sock || isLinked(state?.creds) || !pairNumber) return;
     pairingRequested = sock;
     try {
       const code = await sock.requestPairingCode(pairNumber);
       const pretty = String(code).match(/.{1,4}/g)?.join("-") || code;
       log("══════════════════════════════════════");
       log(`PAIRING CODE for +${pairNumber}:  ${pretty}`);
+      log(`Enter it on the phone whose WhatsApp number is +${pairNumber}, within ~2 minutes:`);
       log("WhatsApp → Linked devices → Link a device → Link with phone number instead");
+      log("(An expired code is replaced automatically — always use the newest one.)");
       log("══════════════════════════════════════");
     } catch (e) { warn(`couldn't get a pairing code: ${e.message}`); pairingRequested = null; }
   };
-  if (!state?.creds?.me?.id && pairNumber) setTimeout(() => { void askCode(); }, 4000).unref?.();
+  if (!isLinked(state?.creds) && pairNumber) setTimeout(() => { void askCode(); }, 4000).unref?.();
 
   sock.ev.on("connection.update", async ({ connection, lastDisconnect, qr }) => {
     if (qr) void askCode();
@@ -375,7 +406,7 @@ export function attachSessionGuard(sock, state, { root = rootDir(), exit = (c) =
     if (status === 401) {
       // Logged out. Mellow would idle forever; retire it so a restart can't re-use it.
       const creds = state?.creds;
-      if (creds?.me?.id) {
+      if (isLinked(creds)) {
         try { markDead(creds, root); moveAside(sessionDir(root), "logged-out", root); } catch (e) { warn("couldn't retire session:", e.message); }
         warn("WhatsApp logged this bot out. The session was retired; restarting to re-link (needs a new SESSION_ID or PAIRING_NUMBER).");
       }

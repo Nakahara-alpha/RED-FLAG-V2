@@ -39,6 +39,16 @@ Mellow's own files stay untouched.
 5. **Pairing-code fallback.** Set `PAIRING_NUMBER=234…` in config.env. When there
    is nothing usable, the console prints an 8-character code: WhatsApp → Linked
    devices → Link a device → *Link with phone number instead*. No generator site needed.
+   - The pairing socket identifies as **desktop Chrome (Mac OS)** on WhatsApp Web's
+     current version (fetched from web.whatsapp.com). Mellow pairs as an unknown
+     "Android (Mellow)" client (companion type OTHER_WEB_CLIENT) on Baileys' bundled
+     version, a common cause of *"Couldn't link device"*. Pick another identity with
+     `PAIRING_BROWSER=chrome|safari|edge|firefox`. After linking, Mellow's normal
+     socket settings are used again.
+   - A code lives about 2-3 minutes. When it expires, the half-paired creds are
+     thrown away and a fresh code is printed. A session only counts as linked once
+     WhatsApp confirms it (`creds.account`).
+   - A local-format number (`0801…`) is refused with a clear message.
 6. **Never `npm stop`.** If boot can't continue it logs why, waits (1-5 min) and
    exits for PM2 to retry, so fixing config.env is enough.
 7. **Two copies on one session.** After 4 "connection replaced" in 10 min, this

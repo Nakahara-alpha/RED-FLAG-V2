@@ -81,6 +81,7 @@ test('session stamps replace Mellow\'s loader and strip back to the original lin
   const code = src.split('\n').filter(l => !l.trim().startsWith('//')).join('\n');
   assert.doesNotMatch(code, /await initSession\(|await validateCreds\(\)/); // Mellow's loader no longer runs
   assert.match(code, /rfSession\.prepareSession\(process\.env\.SESSION_ID\)/);
+  assert.match(code, /markOnlineOnConnect[^\n]*\n[\s\S]*?\.\.\.\(globalThis\.__rfPairing \|\| \{\}\),/); // pairing overrides come after Mellow's browser
   assert.match(code, /sock\.ev\.on\("creds\.update", saveCreds\);\n  try \{ \(await import\("\.\/rf\/lib\/session-guard\.js"\)\)\.attachSessionGuard\(sock, state\)/);
   // Re-applying without git strips each stamp back to the original line first.
   h.patch.apply();

@@ -161,9 +161,9 @@ test('a SESSION_ID for another number is refused when OWNER_NUMBER is set', () =
   assert.equal(r.ok, false);
 }));
 
-test('a linked session without Mellow\'s "registered" flag is still used (Baileys logs in by creds.me)', () => withEnv(env0, async () => {
+test('a confirmed link (creds.account) counts even without Mellow\'s "registered" flag', () => withEnv(env0, async () => {
   const root = tmpRoot(), restoreLog = quiet();
-  writeSession(root, { 'creds.json': creds('2348000000001', 1, { registered: false }) });
+  writeSession(root, { 'creds.json': creds('2348000000001', 1, { registered: false, account: { details: 'x' } }) });
   const r = await G.prepareSession('', { root, fetchFn: noFetch });
   restoreLog();
   assert.deepEqual(r, { ok: true, source: 'local' });
@@ -171,11 +171,31 @@ test('a linked session without Mellow\'s "registered" flag is still used (Bailey
 
 test('half-finished pairing folders are cleared instead of blocking boot', () => withEnv({ ...env0, PAIRING_NUMBER: '2348000000001' }, async () => {
   const root = tmpRoot(), restoreLog = quiet();
-  writeSession(root, { 'creds.json': creds('2348000000001', 1, { registered: false, me: undefined }) });
-  const r = await G.prepareSession('', { root, fetchFn: noFetch });
+  // requestPairingCode() writes a placeholder me before the code is entered.
+  writeSession(root, { 'creds.json': creds('2348000000001', 1, { registered: false, me: { id: '2348000000001@s.whatsapp.net', name: '~' } }) });
+  const r = await G.prepareSession('', { root, fetchFn: noFetch, fetchVersion: async () => ({ version: [2, 3000, 1099999999] }) });
   restoreLog();
   assert.deepEqual(r, { ok: true, source: 'pairing' });
   assert.ok(!fs.existsSync(path.join(root, 'session')));
+  // The pairing socket looks like desktop Chrome on the current WhatsApp Web.
+  assert.deepEqual(globalThis.__rfPairing, { browser: ['Mac OS', 'Chrome', '14.4.1'], version: [2, 3000, 1099999999] });
+  // ...and the override is cleared once a real session exists.
+  writeSession(root, { 'creds.json': creds() });
+  await G.prepareSession('', { root, fetchFn: noFetch });
+  assert.equal(globalThis.__rfPairing, null);
+}));
+
+test('pairing: a local-format number is refused clearly; version lookup failure is harmless', () => withEnv({ ...env0, PAIRING_NUMBER: '08012345678' }, async () => {
+  const restoreLog = quiet();
+  const bad = await G.prepareSession('', { root: tmpRoot(), fetchFn: noFetch });
+  assert.equal(bad.ok, false);
+  assert.match(bad.reason, /international number .*no leading 0/);
+  await withEnv({ PAIRING_NUMBER: '2348012345678', PAIRING_BROWSER: 'safari' }, async () => {
+    const r = await G.prepareSession('', { root: tmpRoot(), fetchFn: noFetch, fetchVersion: async () => { throw new Error('offline'); } });
+    assert.deepEqual(r, { ok: true, source: 'pairing' });
+    assert.deepEqual(globalThis.__rfPairing, { browser: ['Mac OS', 'Safari', '14.4.1'] });
+  });
+  restoreLog();
 }));
 
 function fakeSock() {
@@ -215,7 +235,7 @@ test('live guard: snapshot on connect, retire + restart on logout, a replaced co
 
   await withEnv({ PAIRING_NUMBER: '+234 800 000 0001' }, async () => {
     const s3 = fakeSock();
-    G.attachSessionGuard(s3, { creds: { registered: false } }, { root, exit() {} }); // no creds.me yet
+    G.attachSessionGuard(s3, { creds: { registered: false } }, { root, exit() {} }); // not linked yet
     s3.ev.emit('connection.update', { qr: 'q1' });
     s3.ev.emit('connection.update', { qr: 'q2' });
     await wait(20);

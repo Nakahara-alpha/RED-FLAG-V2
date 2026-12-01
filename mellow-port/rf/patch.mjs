@@ -33,11 +33,15 @@ const HOOKS_BLOCK = [
 ].join("\n");
 
 // Bound socket queries and keep the connection active. Runtime recovery and
-// connection diagnostics live in rf/services/socket-health.js.
+// connection diagnostics live in rf/services/socket-health.js. While pairing,
+// rf/lib/session-guard.js sets globalThis.__rfPairing ({ browser, version }) so
+// the link request looks like desktop Chrome on WhatsApp Web's current version;
+// it comes after Mellow's `browser:` key, so it wins only for pairing sockets.
 const SOCKET_HEALTH_BLOCK = [
   `    // RF-PATCH:socket-health START`,
   `    defaultQueryTimeoutMs: 60000,`,
   `    keepAliveIntervalMs: 25000,`,
+  `    ...(globalThis.__rfPairing || {}),`,
   `    // RF-PATCH:socket-health END`,
 ].join("\n");
 

@@ -1248,3 +1248,4 @@ Deploy instructions: mellow-port/LAUNCHER-RECOVERY.md. NOT DEPLOYED: replace
 - `.session` / `.session backup` / `.session id` (fromMe only; sudo-blocked; NEXUS can't run it). `session-backups/` is 0700 + git-ignored.
 - Tests 77/77 incl. the patch on real upstream index.js; real-Baileys RF~ round trip and snapshot restore verified. Not live-tested. Deploy: `mellow-port/SESSION-UPDATE.md`.
 - Removed the live SESSION_ID from this file (it remains in git history — re-link to invalidate it).
+- Pairing fix: "Couldn't link device". Pairing sockets now identify as desktop Chrome (Mac OS) on WhatsApp Web's current version (via `globalThis.__rfPairing`, stamped in the socket-health block), not Mellow's "Android (Mellow)" OTHER_WEB_CLIENT. Linked = `creds.account`/`registered` (requestPairingCode writes a placeholder `me`). PAIRING_NUMBER format check. Tests 79/79.
