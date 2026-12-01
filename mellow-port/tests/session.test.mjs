@@ -161,9 +161,17 @@ test('a SESSION_ID for another number is refused when OWNER_NUMBER is set', () =
   assert.equal(r.ok, false);
 }));
 
-test('half-finished pairing folders are cleared instead of blocking boot', () => withEnv({ ...env0, PAIRING_NUMBER: '2348000000001' }, async () => {
+test('a linked session without Mellow\'s "registered" flag is still used (Baileys logs in by creds.me)', () => withEnv(env0, async () => {
   const root = tmpRoot(), restoreLog = quiet();
   writeSession(root, { 'creds.json': creds('2348000000001', 1, { registered: false }) });
+  const r = await G.prepareSession('', { root, fetchFn: noFetch });
+  restoreLog();
+  assert.deepEqual(r, { ok: true, source: 'local' });
+}));
+
+test('half-finished pairing folders are cleared instead of blocking boot', () => withEnv({ ...env0, PAIRING_NUMBER: '2348000000001' }, async () => {
+  const root = tmpRoot(), restoreLog = quiet();
+  writeSession(root, { 'creds.json': creds('2348000000001', 1, { registered: false, me: undefined }) });
   const r = await G.prepareSession('', { root, fetchFn: noFetch });
   restoreLog();
   assert.deepEqual(r, { ok: true, source: 'pairing' });
@@ -207,7 +215,7 @@ test('live guard: snapshot on connect, retire + restart on logout, a replaced co
 
   await withEnv({ PAIRING_NUMBER: '+234 800 000 0001' }, async () => {
     const s3 = fakeSock();
-    G.attachSessionGuard(s3, { creds: { registered: false } }, { root, exit() {} });
+    G.attachSessionGuard(s3, { creds: { registered: false } }, { root, exit() {} }); // no creds.me yet
     s3.ev.emit('connection.update', { qr: 'q1' });
     s3.ev.emit('connection.update', { qr: 'q2' });
     await wait(20);

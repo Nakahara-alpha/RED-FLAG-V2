@@ -16,6 +16,8 @@ Mellow's own files stay untouched.
 
 ## What it does
 1. **Local first.** A healthy saved session is always used and never overwritten.
+   "Healthy" follows Baileys: linked = `creds.me` is set (Mellow also demanded a
+   `registered` flag, which isn't what decides whether Baileys can log in).
 2. **Full snapshots.** Every 30 min while connected, plus on each connect, the
    whole session folder (creds and all key files) is copied to
    `session-backups/snapshots/`. The newest 3 are kept, and half-written files are

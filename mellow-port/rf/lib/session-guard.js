@@ -45,7 +45,9 @@ export function checkCreds(text) {
   try { creds = typeof text === "string" ? JSON.parse(text) : text; } catch { return { ok: false, reason: "creds.json is not valid JSON (corrupted)" }; }
   if (!creds || typeof creds !== "object") return { ok: false, reason: "creds.json is empty" };
   for (const k of ["noiseKey", "signedIdentityKey", "signedPreKey"]) if (!creds[k]) return { ok: false, reason: `creds.json is missing ${k}`, creds };
-  if (!creds.registered || !creds.me?.id) return { ok: false, reason: "session is not registered (never finished linking)", creds, unregistered: true };
+  // Baileys logs in whenever creds.me is set (it only registers when it isn't);
+  // the `registered` flag Mellow insists on is not what decides it.
+  if (!creds.me?.id) return { ok: false, reason: "session never finished linking", creds, unregistered: true };
   return { ok: true, creds };
 }
 
@@ -343,7 +345,7 @@ let pairingRequested = null;
 export function attachSessionGuard(sock, state, { root = rootDir(), exit = (c) => process.exit(c) } = {}) {
   const pairNumber = String(process.env.PAIRING_NUMBER || "").replace(/\D/g, "");
   const askCode = async () => {
-    if (pairingRequested === sock || state?.creds?.registered || !pairNumber) return;
+    if (pairingRequested === sock || state?.creds?.me?.id || !pairNumber) return;
     pairingRequested = sock;
     try {
       const code = await sock.requestPairingCode(pairNumber);
@@ -354,7 +356,7 @@ export function attachSessionGuard(sock, state, { root = rootDir(), exit = (c) =
       log("══════════════════════════════════════");
     } catch (e) { warn(`couldn't get a pairing code: ${e.message}`); pairingRequested = null; }
   };
-  if (!state?.creds?.registered && pairNumber) setTimeout(() => { void askCode(); }, 4000).unref?.();
+  if (!state?.creds?.me?.id && pairNumber) setTimeout(() => { void askCode(); }, 4000).unref?.();
 
   sock.ev.on("connection.update", async ({ connection, lastDisconnect, qr }) => {
     if (qr) void askCode();
@@ -373,7 +375,7 @@ export function attachSessionGuard(sock, state, { root = rootDir(), exit = (c) =
     if (status === 401) {
       // Logged out. Mellow would idle forever; retire it so a restart can't re-use it.
       const creds = state?.creds;
-      if (creds?.registered) {
+      if (creds?.me?.id) {
         try { markDead(creds, root); moveAside(sessionDir(root), "logged-out", root); } catch (e) { warn("couldn't retire session:", e.message); }
         warn("WhatsApp logged this bot out. The session was retired; restarting to re-link (needs a new SESSION_ID or PAIRING_NUMBER).");
       }

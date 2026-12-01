@@ -2,7 +2,10 @@ import {execFileSync, execSync, spawn} from "child_process";
 import {cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync} from "fs";
 import os from "os";
 import path from "path";
-const SESSION_ID = '870f5232ee5e8e07a48c1561a202ec3b';
+// Never hardcode a session here (this file is public). A fresh install takes
+// SESSION_ID / PAIRING_NUMBER from the panel's environment, if set.
+const SESSION_ID = process.env.SESSION_ID || "";
+const PAIRING_NUMBER = process.env.PAIRING_NUMBER || "";
 const BOT_NAME = "𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2";
 
 // RED FLAG hook: before Mellow starts, stamp our NEXUS wake-word + scheduler
@@ -162,7 +165,7 @@ const cloneRepo = async () => {
     mkdirSync(destination, {recursive: true});
     const configPath = path.join(destination, "config.env");
     if (!existsSync(configPath)) {
-      writeFileSync(configPath, `SESSION_ID=${SESSION_ID}\nPLATFORM = 'VPS'`, {flag: "wx"});
+      writeFileSync(configPath, `SESSION_ID=${SESSION_ID}\nPAIRING_NUMBER=${PAIRING_NUMBER}\nPLATFORM = 'VPS'`, {flag: "wx"});
     }
     copyMissing(staging, destination);
     console.log("[RF] Mellow base files ready.");
