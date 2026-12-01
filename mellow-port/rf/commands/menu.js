@@ -144,7 +144,7 @@ const MENU_DESC = new Map([
   ['airing', "Today's anime schedule"],
   ['everyone', 'Mention all members'],
   ['track', 'Flag an anime in airing/digest'],
-  ['nexus', 'Relay to the Nexus API'],
+  ['nexus', 'Your AI assistant — just talk to it (or say "nexus …")'],
 ]);
 
 // name/alias → help entry
@@ -156,6 +156,88 @@ for (const [, , items] of SECTIONS) {
     for (const a of aliases) HELP.set(a, entry);
   }
 }
+
+// ── Mellow's built-ins, explained ────────────────────────────────────────────
+// Every stock command gets a real one-liner and a home in the menu's own
+// sections (no tacked-on name list). Anything installed later that isn't here
+// is placed by its plugin category with its own description, tidied.
+const TOOLS = 'TOOLS & FUN', OWNER = 'OWNER';
+export const LIVE_INFO = new Map(Object.entries({
+  // downloads
+  yta: ['DOWNLOADS', 'YouTube link → MP3 audio'],
+  fb: ['DOWNLOADS', 'Facebook video downloader'],
+  insta: ['DOWNLOADS', 'Instagram reel / post downloader'],
+  twitter: ['DOWNLOADS', 'X (Twitter) video downloader'],
+  tiktok2: ['DOWNLOADS', 'Backup TikTok downloader'],
+  // media
+  take: ['MEDIA', 'Rename a sticker\'s pack & author (reply)'],
+  mp3: ['MEDIA', 'Turn a video or voice note into MP3'],
+  mp4: ['MEDIA', 'Convert a replied video to MP4'],
+  vnote: ['MEDIA', 'Turn audio/video into a voice note'],
+  reverse: ['MEDIA', 'Play a video or audio backwards'],
+  lyrics: ['MEDIA', 'Full lyrics for any song'],
+  // group admin
+  kick: ['GROUP ADMIN', 'Remove someone (reply / @mention)'],
+  add: ['GROUP ADMIN', 'Add a number to the group'],
+  promote: ['GROUP ADMIN', 'Make someone an admin'],
+  demote: ['GROUP ADMIN', 'Take away someone\'s admin'],
+  mute: ['GROUP ADMIN', 'Only admins can send messages'],
+  unmute: ['GROUP ADMIN', 'Everyone can send messages again'],
+  gcname: ['GROUP ADMIN', 'Rename the group'],
+  gcdesc: ['GROUP ADMIN', 'Change the group description'],
+  gpp: ['GROUP ADMIN', 'Set the group photo (reply to an image)'],
+  gclabel: ['GROUP ADMIN', 'Give the group a label'],
+  ginfo: ['GROUP ADMIN', 'Group details: members, admins, created'],
+  invite: ['GROUP ADMIN', 'Get the group invite link'],
+  revoke: ['GROUP ADMIN', 'Reset the invite link (old one stops working)'],
+  leave: ['GROUP ADMIN', 'Make the bot leave this group'],
+  getwarn: ['GROUP ADMIN', 'See how many warnings someone has'],
+  warnreset: ['GROUP ADMIN', 'Clear someone\'s warnings'],
+  antigstatus: ['GROUP ADMIN', 'Stop group status mentions'],
+  enable: ['GROUP ADMIN', 'Turn a command on for this group'],
+  disable: ['GROUP ADMIN', 'Turn a command off for this group'],
+  // tools & fun
+  morse: [TOOLS, 'Text → Morse code'],
+  demorse: [TOOLS, 'Morse code → text'],
+  time: [TOOLS, 'Current date & time'],
+  uptime: [TOOLS, 'How long the bot has been running'],
+  delete: [TOOLS, 'Delete the replied message'],
+  edit: [TOOLS, 'Edit a message the bot sent (reply)'],
+  jid: [TOOLS, 'Show the WhatsApp ID of a chat / person'],
+  lid: [TOOLS, 'Show someone\'s LID (hidden WhatsApp ID)'],
+  // owner
+  block: [OWNER, 'Block someone (reply / @mention / number)'],
+  unblock: [OWNER, 'Unblock someone'],
+  setsudo: [OWNER, 'Give someone helper access'],
+  delsudo: [OWNER, 'Remove helper access'],
+  getsudo: [OWNER, 'List your helpers'],
+  prefix: [OWNER, 'Change the command prefix'],
+  setvar: [OWNER, 'Set a config value (config.env)'],
+  getvar: [OWNER, 'Show a config value'],
+  delvar: [OWNER, 'Delete a config value'],
+  allvars: [OWNER, 'Show every config value'],
+  addpp: [OWNER, 'Set the bot\'s profile photo (reply)'],
+  rmpp: [OWNER, 'Remove the bot\'s profile photo'],
+  autostatus: [OWNER, 'Auto-view & react to statuses'],
+  aza: [OWNER, 'Send your bank details'],
+  ytcookie: [OWNER, 'Set the YouTube cookie (fixes downloads)'],
+  plugin: [OWNER, 'Install a plugin from a link'],
+  delplugin: [OWNER, 'Uninstall a plugin'],
+  restart: [OWNER, 'Restart the bot'],
+  version: [OWNER, 'Bot version'],
+  repo: [OWNER, 'About this build'],
+  help: [null, ''], // the menu itself covers it
+}));
+const CATEGORY_SECTION = [
+  [/download/i, 'DOWNLOADS'], [/media|sticker|audio|video|music/i, 'MEDIA'], [/group|admin/i, 'GROUP ADMIN'],
+  [/owner|bot|vars?|sudo|config|dev/i, OWNER], [/util|tool|fun|general|game|misc/i, TOOLS], [/ai|nexus/i, 'AI'],
+];
+const tidy = (d) => {
+  const t = String(d || '').replace(/\s+/g, ' ').trim().replace(/[.!]+$/, '');
+  if (!t) return 'Bot command';
+  const c = t[0].toUpperCase() + t.slice(1);
+  return c.length > 52 ? `${c.slice(0, 51).replace(/\s+\S*$/, '')}…` : c;
+};
 
 // ── live registry ────────────────────────────────────────────────────────────
 // SECTIONS is the curated frame, but Mellow's own plugins (ytv, yta, fb, insta,
@@ -178,11 +260,13 @@ export function registryExtras(list, curated = HELP) {
     const aliases = (Array.isArray(c.aliases) ? c.aliases : []).map(a => String(a).toLowerCase()).filter(Boolean);
     if (aliases.some(a => curated.get(a)?.name === name)) continue;
     const usage = cleanUsage(c.usage, name);
+    const category = String(c.category || 'Other').trim() || 'Other';
+    const known = LIVE_INFO.get(name);
+    const section = known ? known[0] : (CATEGORY_SECTION.find(([re]) => re.test(category))?.[1] || 'MORE');
     out.set(name, {
-      name, usage, aliases,
-      desc: String(c.description || '').replace(/\s+/g, ' ').trim() || 'Bot command',
+      name, usage, aliases, category, section,
+      desc: known?.[1] || tidy(c.description),
       example: usage,
-      category: String(c.category || 'Other').trim() || 'Other',
       live: true,
     });
   }
@@ -228,40 +312,49 @@ export function searchCommands(query = '') {
     (e.usage || '').toLowerCase().includes(s));
 }
 
-const titleCase = (s) => String(s).replace(/[-_]+/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase());
-/** Extra menu lines for registry commands missing from SECTIONS, grouped by category. */
-export function extraMenuLines(extras, p = PREFIX()) {
-  const groups = new Map();
+const EXTRA_SECTIONS = [['🧰', TOOLS], ['👑', OWNER], ['📦', 'MORE']];
+
+/** Rows to add per section title: registry commands not in the curated frame. */
+export function extraRows(extras = REGISTRY) {
+  const rows = new Map();
   for (const e of extras) {
-    if (HIDDEN_FROM_MENU.has(e.name)) continue;
-    const cat = /^red ?flag$/i.test(e.category) ? 'RED FLAG' : titleCase(e.category);
-    if (!groups.has(cat)) groups.set(cat, []);
-    groups.get(cat).push(e.name);
+    if (HIDDEN_FROM_MENU.has(e.name) || !e.section) continue;
+    if (!rows.has(e.section)) rows.set(e.section, []);
+    rows.get(e.section).push([e.name, e.desc]);
   }
-  if (!groups.size) return [];
-  const cats = [...groups.keys()].sort();
-  const lines = ['', '📦 *MORE COMMANDS*'];
-  cats.forEach((cat, i) => {
-    const bar = i === cats.length - 1 ? '┗' : '┣';
-    lines.push(`${bar} *${cat}:* ${groups.get(cat).sort().map(n => `\`${p}${n}\``).join(' · ')}`);
-  });
-  return lines;
+  for (const list of rows.values()) list.sort((a, b) => a[0].localeCompare(b[0]));
+  return rows;
 }
 
 export function buildMenuParts(extras = REGISTRY) {
   const p = PREFIX();
   const header = `╭━━〔 🚩 *𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2* 〕━━╮\n┃ up ${fmtDuration(process.uptime() * 1000)} · prefix *${p}*`;
-  const lines = [];
+  const add = extraRows(extras);
+  const known = new Set(SECTIONS.map(([, title]) => title));
+  const sections = [];
   for (const [emoji, title, items] of SECTIONS) {
-    const visible = items.filter(([name]) => !HIDDEN_FROM_MENU.has(name));
-    if (!visible.length) continue;
+    if (title === 'SYSTEM') {
+      // New homes for the extras go just before SYSTEM.
+      for (const [e, t] of EXTRA_SECTIONS) if (add.get(t)?.length && !known.has(t)) sections.push([e, t, []]);
+    }
+    sections.push([emoji, title, items]);
+  }
+  for (const [e, t] of EXTRA_SECTIONS) {
+    if (add.get(t)?.length && !sections.some(([, title]) => title === t)) sections.push([e, t, []]);
+  }
+  const lines = [];
+  for (const [emoji, title, items] of sections) {
+    const rows = [
+      ...items.filter(([name]) => !HIDDEN_FROM_MENU.has(name)).map(([name, , desc]) => [name, MENU_DESC.get(name) || desc]),
+      ...(add.get(title) || []),
+    ];
+    if (!rows.length) continue;
     lines.push('', `${emoji} *${title}*`);
-    visible.forEach(([name, , desc], i) => {
-      const bar = i === visible.length - 1 ? '┗' : '┣';
-      lines.push(`${bar} \`${p}${name}\` — ${MENU_DESC.get(name) || desc}`);
+    rows.forEach(([name, desc], i) => {
+      const bar = i === rows.length - 1 ? '┗' : '┣';
+      lines.push(`${bar} \`${p}${name}\` — ${desc}`);
     });
   }
-  lines.push(...extraMenuLines(extras, p));
   lines.push('', '╰━━━━━━━━━━━━━━━━━━╯', `💡 *${p}help <command>* for usage + example`);
   const body = lines.join('\n');
   return { header, body, text: `${header}\n${body}` };

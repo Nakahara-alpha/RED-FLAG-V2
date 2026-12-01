@@ -40,22 +40,35 @@ test('registry commands missing from the curated menu are picked up with their d
   const fb = extras.find(e => e.name === 'fb');
   assert.equal(fb.usage, 'fb <url> or reply to a Facebook link with .fb');
   assert.equal(fb.live, true);
+  assert.equal(fb.section, 'DOWNLOADS');
+  assert.equal(fb.desc, 'Facebook video downloader');
 });
 
-test('menu shows a MORE COMMANDS section grouped by category, respecting hidden commands', async () => {
+test('every extra command is explained inside the menu\'s own sections, not a name dump', async () => {
   const m = await menuModule();
-  const extras = m.registryExtras(MELLOW);
+  const extras = m.registryExtras([...MELLOW,
+    { name: 'morse', category: 'Fun', description: 'convert text to morse code.' },
+    { name: 'setvar', category: 'Vars' },
+    { name: 'help', category: 'General', description: 'Get help' },
+    { name: 'newthing', category: 'Weird', description: 'does a brand new thing!' },
+  ]);
   const { text } = m.buildMenuParts(extras);
-  assert.match(text, /📦 \*MORE COMMANDS\*/);
-  assert.match(text, /\*Downloaders:\* `\.fb` · `\.yta`/);
+  // Mellow built-ins get written explanations in the matching curated section.
+  const dl = text.slice(text.indexOf('⬇️ *DOWNLOADS*'), text.indexOf('🔔'));
+  assert.match(dl, /`\.fb` — Facebook video downloader/);
+  assert.match(dl, /`\.yta` — YouTube link → MP3 audio/);
+  assert.match(text, /👥 \*GROUP ADMIN\*[\s\S]*`\.kick` — Remove someone \(reply \/ @mention\)/);
+  // New sections sit before SYSTEM; unknown categories land in MORE with their own (tidied) words.
+  assert.match(text, /🧰 \*TOOLS & FUN\*\n┗ `\.morse` — Text → Morse code/);
+  assert.match(text, /👑 \*OWNER\*\n┗ `\.setvar` — Set a config value/);
+  assert.match(text, /📦 \*MORE\*\n┗ `\.newthing` — Does a brand new thing\n/);
+  assert.ok(text.indexOf('👑 *OWNER*') < text.indexOf('⚙️ *SYSTEM*'));
+  assert.doesNotMatch(text, /`\.help`|`\.play`|MORE COMMANDS|\*Downloaders:\*/);
+  // Every row has an explanation, and the last row of each section closes with ┗.
+  for (const line of text.split('\n').filter(l => /^[┣┗] /.test(l))) assert.match(line, /^[┣┗] `\.[\w-]+` — \S/);
   assert.match(text, /`\.ytv` — Search & send a YouTube video/);
-  assert.match(text, /\*Group:\* `\.kick`/);
-  assert.doesNotMatch(text, /`\.play`/);
-  // Curated frame is still there, and the footer stays last.
-  assert.match(text, /🛡️ \*PROTECTION\*/);
   assert.match(text.trim().split('\n').at(-1), /help <command>/);
-  // No registry → no extra section.
-  assert.doesNotMatch(m.buildMenuParts([]).text, /MORE COMMANDS/);
+  assert.doesNotMatch(m.buildMenuParts([]).text, /TOOLS & FUN|OWNER\*|MORE\*/);
 });
 
 async function tiktokModule(deps = {}) {
