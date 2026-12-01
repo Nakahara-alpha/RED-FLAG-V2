@@ -71,6 +71,34 @@ test('hooks attach before a greeting can fail on an otherwise connected socket',
   assert.equal(attached, 1);
 });
 
+test('after an automatic restart the "connected" DM is skipped; a normal start still sends it', async () => {
+  const fixture = `let hasSent = false;
+export async function connectionUpdate(sock, { connection }) {
+  if (connection === "open") {
+    if (!hasSent) { await sock.sendMessage('owner', { text: 'connected' }); hasSent = true; }
+  }
+}
+`;
+  for (const quietBoot of [true, false]) {
+    const h = await patcher(fixture);
+    h.patch.apply();
+    const source = h.files.get(path.join(root, 'index.js'));
+    const context = vm.createContext({ process: { env: {} }, console, print() {} });
+    const hook = new vm.SyntheticModule(['attachRf', 'consumeQuietBoot'], function () {
+      this.setExport('attachRf', async () => {});
+      this.setExport('consumeQuietBoot', () => quietBoot);
+    }, { context });
+    await hook.link(() => {});
+    await hook.evaluate();
+    const mod = new vm.SourceTextModule(source, { context, importModuleDynamically: () => hook });
+    await mod.link(() => {});
+    await mod.evaluate();
+    const sent = [];
+    await mod.namespace.connectionUpdate({ sendMessage: async (_j, c) => sent.push(c.text) }, { connection: 'open' });
+    assert.deepEqual(sent, quietBoot ? [] : ['connected']);
+  }
+});
+
 test('session stamps replace Mellow\'s loader and strip back to the original lines', async () => {
   const h = await patcher();
   const results = h.patch.apply();

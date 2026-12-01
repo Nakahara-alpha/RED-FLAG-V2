@@ -29,6 +29,10 @@ const HOOKS_BLOCK = [
   `          const { attachRf } = await import("./rf/services/rfhooks.js");`,
   `          await attachRf(sock);`,
   `        } catch (e) { console.error("[RF-PATCH] hooks not attached:", e.message); }`,
+  `        try { // after an automatic restart, skip Mellow's "connected" DM`,
+  `          const rfRestart = await import("./rf/services/auto-restart.js");`,
+  `          if (rfRestart.consumeQuietBoot?.() && typeof hasSent !== "undefined") hasSent = true;`,
+  `        } catch {}`,
   `        // RF-PATCH:hooks END`,
 ].join("\n");
 

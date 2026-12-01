@@ -13,6 +13,7 @@ import { startSocketHealth } from "./socket-health.js";
 import { captureViewOnce, cacheViewOnceMedia } from "../commands/viewonce.js";
 import { handleTttMessage } from "../commands/ttt.js";
 import { handleCalls } from "../commands/callblock.js";
+import { startAutoRestart, noteInbound, checkRelinkRequest } from "./auto-restart.js";
 
 export async function attachRf(sock) {
   console.log(`[RF] bot account: ${sock?.user?.id || "?"} (lid: ${sock?.user?.lid || "none"})`);
@@ -21,6 +22,10 @@ export async function attachRf(sock) {
   // the current (possibly reconnected) socket.
   setSock(sock);
   startScheduler(sock);
+  // Restart every 12 h at a quiet moment, and when nothing has come in for too
+  // long; a RELINK file in the bot folder makes it DM you a link code.
+  startAutoRestart();
+  void checkRelinkRequest(sock).catch((e) => console.error("[RF-RESTART] relink request failed:", e.message));
 
   // Rebrand safety net: stock plugins and future upstream additions may still
   // contain the old product name. Scrub every outgoing text/caption while
@@ -43,6 +48,10 @@ export async function attachRf(sock) {
   sock.__rfWired = true;
 
   startSocketHealth(sock);
+
+  // Anything arriving (even a message it can't decrypt) proves WhatsApp still
+  // delivers to this device; long silence in the daytime triggers a restart.
+  sock.ev.on("messages.upsert", (ev) => { if (ev?.type === "notify" && ev.messages?.length) noteInbound(); });
 
   // Live message cache → powers NEXUS's "recent messages in this chat" context,
   // .export, and the backfill seed. We store the sender's PHONE jid, not the raw

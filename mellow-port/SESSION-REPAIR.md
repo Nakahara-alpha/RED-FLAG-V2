@@ -35,6 +35,22 @@ After that, every message from your phone arrived as something the bot couldn't 
 
 If the new storage ever fails to load, Mellow's own storage is used instead.
 
+## Automatic restarts (no phone needed)
+A bot can't make a new link by itself, because WhatsApp makes your phone approve every linked device (QR or code). What it does on its own:
+- **Every 12 hours** it restarts at a quiet moment (nobody has messaged it for 5 minutes).
+- **If nothing at all comes in for 90 minutes** between 08:00 and 23:00, it restarts (at most every 3 hours).
+- A restart takes about 15 seconds and keeps the same link. Messages sent meanwhile arrive after.
+- You don't get the "connected" DM after these automatic restarts.
+- To change it, set `RF_AUTO_RESTART_HOURS` (0 = off) and `RF_DEAF_MINUTES` (0 = off).
+
+## When it can't hear you at all
+Instead of making a new session ID:
+1. In the panel, open **File Manager** and create an empty file named **RELINK** inside `mellow-md`.
+2. Restart.
+3. The bot DMs you an 8-character code; enter it under **Linked devices → Link a device → Link with phone number instead**.
+
+It switches to the new link by itself. The file is removed so it only happens once. `.session relink` does the same when it can hear you.
+
 ## If it happens again
 - The log shows `[RF-DECRYPT]` lines (what failed and what it did) and `[RF-SESSION]` lines (keys that couldn't be saved).
 - Run `.clean` to see what's using the disk.

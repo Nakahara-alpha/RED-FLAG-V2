@@ -27,12 +27,18 @@ function healthLines(h, when) {
   }
   const st = h.store;
   if (st?.unsaved) out.push(`⚠️ ${st.unsaved} session key(s) not on disk yet (${st.lastError || 'write failed'}): free some space`);
+  const r = h.restart;
+  if (r) {
+    const every = r.everyHours > 0 ? `every ${r.everyHours} h` : 'off';
+    const up = `${Math.floor(r.uptimeMs / 3600000)}h${String(Math.floor((r.uptimeMs % 3600000) / 60000)).padStart(2, '0')}m`;
+    out.push(`Auto-restart: ${every}${r.deafMinutes > 0 ? `, or after ${r.deafMinutes} min of silence` : ''} · up ${up}${r.last ? ` · last ${when(r.last.at)} (${r.last.reason})` : ''}`);
+  }
   return out;
 }
 async function loadHealth() {
   try {
-    const [d, a] = await Promise.all([import('../services/decrypt-watch.js'), import('../lib/auth-state.js')]);
-    return { decrypt: d.decryptStatus(), store: a.liveAuthStore()?.stats?.() || null };
+    const [d, a, r] = await Promise.all([import('../services/decrypt-watch.js'), import('../lib/auth-state.js'), import('../services/auto-restart.js')]);
+    return { decrypt: d.decryptStatus(), store: a.liveAuthStore()?.stats?.() || null, restart: r.autoRestartStatus() };
   } catch { return null; }
 }
 
@@ -53,6 +59,7 @@ function statusText(s, p, health) {
     `• *${p}session id* — get your own RF~ session ID (sent to your own chat)`,
     `• *${p}session repair* — reset broken encryption sessions and re-check keys`,
     `• *${p}session relink* — move me to a fresh link with a code (no new session ID)`,
+    `• Can't reach me at all? Create a file named *RELINK* in the bot folder (panel → File Manager) and restart: I'll DM you a link code.`,
   ].filter((l) => l !== null).join('\n');
 }
 

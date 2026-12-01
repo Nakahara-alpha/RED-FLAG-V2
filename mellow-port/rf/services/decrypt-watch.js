@@ -303,6 +303,7 @@ async function restart(v) {
   }
   const st = sessionState(root()).decrypt || {};
   saveStep({ step: 2, at: now(), restarts: (st.restarts || 0) + 1 });
+  updateState({ quietBoot: now() }, root()); // no "connected" DM after this restart
   log(`still failing after the key repair (${v.fails} more, ${v.reason}) — restarting with keys reloaded from disk`);
   const exit = opt("exit", (c) => process.exit(c));
   setTimeout(() => exit(1), opt("exitDelayMs", 1500)).unref?.();
