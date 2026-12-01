@@ -1249,3 +1249,8 @@ Deploy instructions: mellow-port/LAUNCHER-RECOVERY.md. NOT DEPLOYED: replace
 - Tests 77/77 incl. the patch on real upstream index.js; real-Baileys RF~ round trip and snapshot restore verified. Not live-tested. Deploy: `mellow-port/SESSION-UPDATE.md`.
 - Removed the live SESSION_ID from this file (it remains in git history — re-link to invalidate it).
 - Pairing fix: "Couldn't link device". Pairing sockets now identify as desktop Chrome (Mac OS) on WhatsApp Web's current version (via `globalThis.__rfPairing`, stamped in the socket-health block), not Mellow's "Android (Mellow)" OTHER_WEB_CLIENT. Linked = `creds.account`/`registered` (requestPairingCode writes a placeholder `me`). PAIRING_NUMBER format check. Tests 79/79.
+
+## 2026-12-01 — Song card tweaks + .asticker crop
+
+- Card: "🎧/🎬 *Downloading…*" on top, title/artist/length block, footer `*© 𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2*`.
+- `.asticker` options: `crop` [left|right|top|bottom|centre|N%], `fit` (default), `1:05` start (now applies to picture AND sound — was sound only), `Ns` length, `saved`. Image targets crop too. Verified with real ffmpeg on coloured landscape/portrait clips. Tests 82/82.

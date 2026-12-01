@@ -20,6 +20,20 @@ note. The patch is idempotent and compatible with upstream's own copy.
 | `.asticker saved` (reply to a video) | use your saved sound instead of the video's |
 | `.asticker status` / `.asticker clear` | check / forget your saved sound |
 
+### Options (mix in any order)
+| Option | Effect |
+|---|---|
+| `crop` | fill the square (centre) instead of fitting the whole frame with transparent bars, which leaves a thin strip for landscape clips |
+| `crop left` / `right` / `top` / `bottom` / `centre` | which part of the frame to keep |
+| `crop 30%` | exact position along the long side (0% = left/top, 100% = right/bottom) |
+| `fit` | whole frame with transparent bars (the default) |
+| `1:05` | start at 1:05: picture and sound now both start there (before, only the sound did) |
+| `8s` | length, 1-15 seconds |
+| `saved` | use your saved sound on a video |
+
+Example: `.asticker crop right 0:12 6s`. Crop also works when adding a saved sound to an
+image. An existing sticker is already square, so crop is ignored for it.
+
 Aliases: `.astick`, `.astik`, `.soundsticker`, `.ssticker`. Sounds are capped at 15s.
 Inputs are capped at 30 MB. Each person's saved sound is kept separately.
 
@@ -33,6 +47,8 @@ optional; without it the bot just tries to extract the audio.
 - Older WhatsApp versions show the sticker without sound.
 
 ## Verification
+- Crop checked with real ffmpeg on a red|blue landscape clip and a green/yellow portrait
+  clip: fit pads, left = red, right = blue, top = green, bottom = yellow; start/length honoured.
 - 54/54 tests pass.
 - Real Baileys 7.0.0-rc14 encode check: fields 134 → sticker → audio at field 26, isAnimated set.
 - Real ffmpeg run: 15s mono 48 kHz opus, 776 KB 512x512 animated WebP (225 frames) with

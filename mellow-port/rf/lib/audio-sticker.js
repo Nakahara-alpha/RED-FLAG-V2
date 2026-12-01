@@ -86,16 +86,33 @@ export const toVoiceOpus = (buffer, ext = 'mp4', seconds = STICKER_SECONDS, run 
   run(buffer, ['-vn', '-map_metadata', '-1', '-c:a', 'libopus', '-application', 'voip', '-ac', '1', '-ar', '48000', '-b:a', '32k',
     ...(seconds ? ['-t', String(seconds)] : []), '-f', 'ogg'], ext, 'ogg');
 
-/** Animated 512x512 WebP (no crop, transparent padding), shrinking until it fits. */
-export async function videoToAnimatedWebp(buffer, seconds = STICKER_SECONDS, run = runFfmpeg) {
+/**
+ * The 512x512 framing filter.
+ *   crop = null → whole frame, transparent padding (a landscape clip becomes a strip)
+ *   crop = 0..1 → square crop; 0 = left/top, 0.5 = centre, 1 = right/bottom
+ *                 (one number works for both landscape and portrait sources)
+ */
+export function frameFilter(crop = null, fps = null) {
+  const lead = fps ? `fps=${fps},` : "";
+  if (crop == null) return `${lead}scale=512:512:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000`;
+  const p = Math.min(1, Math.max(0, Number(crop) || 0)).toFixed(3);
+  return `${lead}crop=w=min(iw\\,ih):h=min(iw\\,ih):x=(iw-ow)*${p}:y=(ih-oh)*${p},scale=512:512,format=rgba`;
+}
+
+/** Animated 512x512 WebP from a video, shrinking quality until it fits. */
+export async function videoToAnimatedWebp(buffer, { seconds = STICKER_SECONDS, start = 0, crop = null } = {}, run = runFfmpeg) {
   let webp;
   for (const { fps, q } of [{ fps: 15, q: 50 }, { fps: 12, q: 40 }, { fps: 10, q: 30 }, { fps: 8, q: 20 }]) {
-    webp = await run(buffer, ['-t', String(seconds), '-vf',
-      `fps=${fps},scale=512:512:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000`,
-      '-c:v', 'libwebp', '-loop', '0', '-an', '-q:v', String(q), '-compression_level', '6'], 'mp4', 'webp');
+    webp = await run(buffer, [...(start ? ["-ss", String(start)] : []), "-t", String(seconds), "-vf", frameFilter(crop, fps),
+      "-c:v", "libwebp", "-loop", "0", "-an", "-q:v", String(q), "-compression_level", "6"], "mp4", "webp");
     if (webp.length <= MAX_STICKER_BYTES) return webp;
   }
   return webp;
+}
+
+/** Static 512x512 WebP from an image with a square crop. */
+export function imageToCroppedWebp(buffer, crop = 0.5, ext = "jpg", run = runFfmpeg) {
+  return run(buffer, ["-vf", frameFilter(crop), "-frames:v", "1", "-c:v", "libwebp", "-q:v", "80"], ext, "webp");
 }
 
 // ── sticker pack metadata (EXIF in an extended WebP) ─────────────────────────

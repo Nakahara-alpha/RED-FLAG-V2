@@ -31,7 +31,7 @@ test('details go out as a normal cover-art photo with caption (no externalAdRepl
   const [card, audio] = h.sent;
   assert.equal(card.content.image.toString(), 'cover');
   assert.equal(card.content.contextInfo, undefined);
-  assert.equal(card.content.caption, '🎧 *Your audio is on the way…*\n\n┏ *Last Last*\n┣ 🎤 Burna Boy\n┗ ⏱️ 2:52\n\n🚩 𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2');
+  assert.equal(card.content.caption, '🎧 *Downloading…*\n\n┏ *Last Last*\n┣ 🎤 Burna Boy\n┗ ⏱️ 2:52\n\n*© 𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2*');
   assert.doesNotMatch(card.content.caption, /youtube|views|ago/); // no link, views or upload age
   assert.equal(audio.content.audio.toString(), 'mp3');
   assert.equal(audio.content.mimetype, 'audio/mp4');
@@ -56,7 +56,7 @@ test('song cards use the real artist and drop upload tags', async () => {
   assert.deepEqual(p('Calm Down (Official Lyric Video) | Rema', 'Rema - Topic'), { title: 'Calm Down', artist: 'Rema' });
   assert.deepEqual(p('あぶく', 'ヨルシカ / n-buna Official'), { title: 'あぶく', artist: 'ヨルシカ / n-buna' });
   assert.deepEqual(p('Song (feat. Wizkid) (Remix)', 'X'), { title: 'Song (feat. Wizkid) (Remix)', artist: 'X' });
-  assert.equal(card.songCaption({ title: 'Solo' }, 'video'), '🎬 *Your video is on the way…*\n\n▸ *Solo*\n\n🚩 𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2');
+  assert.equal(card.songCaption({ title: 'Solo' }, 'video'), '🎬 *Downloading…*\n\n▸ *Solo*\n\n*© 𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2*');
 });
 
 test('empty query, no results, and download errors get clear replies and cleanup', async () => {

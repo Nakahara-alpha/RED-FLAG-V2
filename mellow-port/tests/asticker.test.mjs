@@ -22,7 +22,8 @@ async function harness(over = {}) {
         buildAudioSticker: (_p, sticker, audio) => ({ audioStickerMessage: { sticker, audio } }),
         runFfmpeg: async (buf, args) => { calls.push(['ffmpeg', args.slice(0, 2).join(' ')]); return Buffer.from(`trim:${buf}`); },
         toVoiceOpus: async (buf) => Buffer.from(`opus:${buf}`),
-        videoToAnimatedWebp: async (buf) => Buffer.from(`webp:${buf}`),
+        videoToAnimatedWebp: async (buf, opts = {}) => { calls.push(['webp', JSON.parse(JSON.stringify(opts))]); return Buffer.from(`webp:${buf}`); },
+        imageToCroppedWebp: async (buf, crop, ext) => Buffer.from(`crop${crop}.${ext}:${buf}`),
         hasAudioStream: async () => over.audible ?? true,
         stickerExif: () => Buffer.from('exif'),
         addWebpExif: (w) => Buffer.from(`${w}+exif`),
@@ -104,6 +105,33 @@ test('helpful replies for no reply, silent video without saved sound, clear/stat
   await g.run({ stickerMessage: {} });
   assert.match(g.replies.at(-1), /No saved sound yet/);
   assert.equal(g.relays.length, 0);
+});
+
+test('crop / position / length / start options reach the video, image and sound', async () => {
+  const h = await harness();
+  await h.run({ videoMessage: { tag: 'wide' } }, ['crop', 'right', '0:12', '6s']);
+  assert.deepEqual(h.calls.find(c => c[0] === 'webp')[1], { seconds: 6, start: 12, crop: 1 }); // picture starts at 0:12 too
+  assert.deepEqual(h.calls.find(c => c[0] === 'ffmpeg'), ['ffmpeg', '-ss 12']);               // and so does the sound
+  assert.equal(h.relays[0].content.audioStickerMessage.audio.up, 'opus:trim:video:wide');
+
+  const g = await harness();
+  await g.run({ audioMessage: { tag: 'vn', ptt: true } }, ['8s']);
+  assert.match(g.replies[0], /up to 8s/);
+  await g.run({ imageMessage: { tag: 'pic', mimetype: 'image/png' } }, ['crop', '30%']);
+  assert.equal(g.relays[0].content.audioStickerMessage.sticker.up, 'crop0.3.png:image:pic');
+  await g.run({ imageMessage: { tag: 'pic' } }, []);
+  assert.equal(g.relays[1].content.audioStickerMessage.sticker.up, 'still:image:pic'); // default = whole image
+});
+
+test('parseOptions reads any mix of options', async () => {
+  const { mod } = await harness();
+  const o = (...a) => JSON.parse(JSON.stringify(mod.parseOptions(a)));
+  assert.deepEqual(o(), { start: null, seconds: 15, crop: null, useSaved: false });
+  assert.deepEqual(o('crop'), { start: null, seconds: 15, crop: 0.5, useSaved: false });
+  assert.deepEqual(o('left'), { start: null, seconds: 15, crop: 0, useSaved: false });
+  assert.deepEqual(o('crop', 'bottom', '1:05', '20s', 'saved'), { start: 65, seconds: 15, crop: 1, useSaved: true });
+  assert.deepEqual(o('crop', '75%', 'fit'), { start: null, seconds: 15, crop: null, useSaved: false });
+  assert.equal(o('crop', '30%').start, null); // a percentage is never a start time
 });
 
 test('parseStart understands m:ss, seconds and "from"', async () => {

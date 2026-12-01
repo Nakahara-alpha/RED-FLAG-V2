@@ -1,16 +1,20 @@
 // .asticker — sound stickers (tap to play), WhatsApp Nov 2026.
 //
-//   reply to a video/GIF with sound   → sticker of the clip with its own sound
-//   reply to a voice note / song      → saves that sound (first 15s)
+//   reply to a video/GIF with sound    → sticker of the clip with its own sound
+//   reply to a voice note / song       → saves that sound (first 15s)
 //   reply to a sticker / image / video → adds the saved sound to it
-//   .asticker 1:05 (while replying)    → start the sound at 1:05
-//   .asticker saved (reply to a video) → use the saved sound instead of the video's
+//   options (any order, combine freely):
+//     crop | crop left/right/top/bottom/centre | crop 30%   square crop instead of bars
+//     fit                                                    whole frame, transparent bars (default)
+//     1:05                                                   start at 1:05 (picture AND sound)
+//     8s                                                     length, 1-15 seconds
+//     saved                                                  use the saved sound on a video
 //   .asticker clear | status
 import { downloadContentFromMessage, prepareWAMessageMedia, proto } from '@whiskeysockets/baileys';
 import { reply, PREFIX, unwrapMessage } from '../lib/helpers.js';
 import {
-  ensureAudioStickerProto, buildAudioSticker, runFfmpeg, toVoiceOpus, videoToAnimatedWebp, hasAudioStream,
-  stickerExif, addWebpExif, STICKER_SECONDS,
+  ensureAudioStickerProto, buildAudioSticker, runFfmpeg, toVoiceOpus, videoToAnimatedWebp, imageToCroppedWebp,
+  hasAudioStream, stickerExif, addWebpExif, STICKER_SECONDS,
 } from '../lib/audio-sticker.js';
 import { makeNoCropSticker } from './sticker.js';
 
@@ -29,6 +33,23 @@ export function parseStart(args = []) {
   if (!raw) return null;
   return raw.split(':').reduce((t, n) => t * 60 + Number(n), 0);
 }
+
+const CROP_AT = { left: 0, top: 0, centre: 0.5, center: 0.5, middle: 0.5, right: 1, bottom: 1 };
+/** All .asticker options: { start, seconds, crop (null = fit, 0..1 = square crop position), useSaved }. */
+export function parseOptions(args = []) {
+  const o = { start: parseStart(args), seconds: STICKER_SECONDS, crop: null, useSaved: false };
+  for (const raw of args) {
+    const t = String(raw).toLowerCase();
+    if (/^(crop|fill|square|zoom)$/.test(t)) { if (o.crop == null) o.crop = 0.5; }
+    else if (t in CROP_AT) o.crop = CROP_AT[t];
+    else if (/^\d{1,3}%$/.test(t)) o.crop = Math.min(100, Number(t.slice(0, -1))) / 100;
+    else if (/^(fit|pad|nocrop|full)$/.test(t)) o.crop = null;
+    else if (/^\d{1,2}(s|sec|secs)$/.test(t)) o.seconds = Math.min(STICKER_SECONDS, Math.max(1, parseInt(t, 10)));
+    else if (t === 'saved') o.useSaved = true;
+  }
+  return o;
+}
+const fmtTime = (sec) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 
 function unwrapAll(m) {
   for (let i = 0; m && i < 8; i++) { const n = unwrapMessage(m); if (n === m) break; m = n; }
@@ -58,13 +79,14 @@ async function download(node, type) {
 
 const extOf = (mime, fallback) => ({ 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/ogg': 'ogg', 'audio/aac': 'aac', 'audio/wav': 'wav', 'video/mp4': 'mp4', 'video/webm': 'webm' })[String(mime || '').split(';')[0].trim()] || fallback;
 
-/** Cut + convert to a ≤15s opus voice note, optionally starting at `start` seconds. */
-async function opusFrom(buffer, ext, start, deps) {
-  if (!start) return deps.toVoiceOpus(buffer, ext, STICKER_SECONDS);
+/** Cut + convert to an opus voice note of `seconds`, optionally starting at `start`. */
+async function opusFrom(buffer, ext, start, seconds, deps) {
+  if (!start) return deps.toVoiceOpus(buffer, ext, seconds);
   // Seek by trimming first so the opus helper stays a single, simple pass.
-  const trimmed = await deps.runFfmpeg(buffer, ['-ss', String(start), '-t', String(STICKER_SECONDS), '-vn', '-c:a', 'aac', '-f', 'mp4'], ext, 'm4a');
-  return deps.toVoiceOpus(trimmed, 'm4a', STICKER_SECONDS);
+  const trimmed = await deps.runFfmpeg(buffer, ['-ss', String(start), '-t', String(seconds), '-vn', '-c:a', 'aac', '-f', 'mp4'], ext, 'm4a');
+  return deps.toVoiceOpus(trimmed, 'm4a', seconds);
 }
+const imageExt = (mime) => ({ 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' })[String(mime || '').split(';')[0]] || 'jpg';
 
 async function sendSoundSticker(sock, chatId, webpOrNode, opus, deps) {
   ensureAudioStickerProto(deps.proto);
@@ -83,15 +105,15 @@ async function sendSoundSticker(sock, chatId, webpOrNode, opus, deps) {
 
 export async function handleAsticker(sock, msg, args = [], mellow = {}, injected = {}) {
   const deps = {
-    proto, prepareWAMessageMedia, download, runFfmpeg, toVoiceOpus, videoToAnimatedWebp, hasAudioStream, makeNoCropSticker,
+    proto, prepareWAMessageMedia, download, runFfmpeg, toVoiceOpus, videoToAnimatedWebp, imageToCroppedWebp, hasAudioStream, makeNoCropSticker,
     ...injected,
   };
   const chatId = mellow.chatID || msg.key.remoteJid;
   const key = senderKey(msg, mellow);
   const p = PREFIX();
   const sub = String(args[0] || '').toLowerCase();
-  const start = parseStart(args);
-  const useSaved = args.some(a => /^saved$/i.test(a));
+  const opt = parseOptions(args);
+  const { start, seconds, crop, useSaved } = opt;
 
   const store = saved.get(key);
   const savedAudio = store && Date.now() - store.at < SAVED_TTL_MS ? store : null;
@@ -109,20 +131,22 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
     `🔊 *Sound stickers*\n\n` +
     `• Reply to a *video/GIF with sound* → sticker that plays its sound\n` +
     `• Reply to a *voice note or song* → saves that sound\n` +
-    `• Then reply to a *sticker, image or video* → adds the saved sound\n` +
-    `• Add a time to start later: *${p}asticker 1:05*\n` +
-    `• *${p}asticker saved* on a video uses your saved sound · *${p}asticker clear*\n\n` +
-    `Max ${STICKER_SECONDS}s of sound.`;
+    `• Then reply to a *sticker, image or video* → adds the saved sound\n\n` +
+    `*Options* (mix freely):\n` +
+    `• *crop* — fill the square instead of bars · *crop left / right / top / bottom* · *crop 30%*\n` +
+    `• *1:05* — start at 1:05 · *8s* — length (max ${STICKER_SECONDS}s)\n` +
+    `• *saved* — use your saved sound on a video · *fit* — whole frame (default)\n\n` +
+    `e.g. *${p}asticker crop right 0:12 6s* · *${p}asticker clear*`;
   if (!q) return reply(sock, msg, usage);
 
   try {
     if (q.audioMessage) {
       const buf = await deps.download(q.audioMessage, 'audio');
-      const opus = await opusFrom(buf, extOf(q.audioMessage.mimetype, 'ogg'), start, deps);
+      const opus = await opusFrom(buf, extOf(q.audioMessage.mimetype, 'ogg'), start, seconds, deps);
       if (!opus?.length) throw new Error('no sound came out of that audio');
-      const label = `${q.audioMessage.ptt ? 'voice note' : 'audio'}${start ? ` from ${args.find(a => /:|^\d+$/.test(a))}` : ''}`;
+      const label = `${q.audioMessage.ptt ? 'voice note' : 'audio'}${start ? ` from ${fmtTime(start)}` : ''}`;
       saved.set(key, { opus, at: Date.now(), label });
-      return reply(sock, msg, `🔊 Sound saved (${label}, up to ${STICKER_SECONDS}s). Now reply to a *sticker, image or video* with *${p}asticker*.`);
+      return reply(sock, msg, `🔊 Sound saved (${label}, up to ${seconds}s). Now reply to a *sticker, image or video* with *${p}asticker*.`);
     }
 
     if (q.videoMessage) {
@@ -132,7 +156,7 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
       if (!useSaved) {
         const audible = q.videoMessage.gifPlayback ? false : await deps.hasAudioStream(buf, ext);
         if (audible !== false) {
-          try { opus = await opusFrom(buf, ext, start, deps); } catch (e) { if (audible === true) throw e; }
+          try { opus = await opusFrom(buf, ext, start, seconds, deps); } catch (e) { if (audible === true) throw e; }
         }
       }
       if (!opus?.length) opus = savedAudio?.opus;
@@ -140,7 +164,7 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
         return reply(sock, msg, `🔊 That video has no sound. Save one first: reply to a voice note or song with *${p}asticker*, then try again.`);
       }
       const { pack, author } = packInfo();
-      const webp = addWebpExif(await deps.videoToAnimatedWebp(buf, STICKER_SECONDS), stickerExif(pack, author));
+      const webp = addWebpExif(await deps.videoToAnimatedWebp(buf, { seconds, start: start || 0, crop }), stickerExif(pack, author));
       await sendSoundSticker(sock, chatId, webp, opus, deps);
       return;
     }
@@ -149,9 +173,11 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
       if (!savedAudio) {
         return reply(sock, msg, `🔊 No saved sound yet. Reply to a voice note or song with *${p}asticker* first, then reply to this again.`);
       }
-      const target = q.stickerMessage
-        ? q.stickerMessage
-        : await deps.makeNoCropSticker(await deps.download(q.imageMessage, 'image'));
+      let target = q.stickerMessage;
+      if (!target) {
+        const img = await deps.download(q.imageMessage, 'image');
+        target = crop == null ? await deps.makeNoCropSticker(img) : await deps.imageToCroppedWebp(img, crop, imageExt(q.imageMessage.mimetype));
+      }
       await sendSoundSticker(sock, chatId, target, savedAudio.opus, deps);
       return;
     }

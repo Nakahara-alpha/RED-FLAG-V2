@@ -26,21 +26,21 @@ export function parseSong(video = {}) {
 /**
  * The card shown before a download. `what` = "audio" | "video".
  *
- *   🎧 *Your audio is on the way…*
+ *   🎧 *Downloading…*
  *
  *   ┏ *Ignite and Rising Hope (Live)*
  *   ┣ 🎤 LiSA x EIR AOI
  *   ┗ ⏱️ 5:48
  *
- *   🚩 𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2
+ *   *© 𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2*
  */
 export function songCaption(video, what = "audio") {
   const { title, artist } = parseSong(video);
-  const head = what === "video" ? "🎬 *Your video is on the way…*" : "🎧 *Your audio is on the way…*";
+  const head = what === "video" ? "🎬 *Downloading…*" : "🎧 *Downloading…*";
   const rows = [`*${title}*`, artist && `🎤 ${artist}`, video.timestamp && `⏱️ ${video.timestamp}`].filter(Boolean);
   const box = rows.map((r, i) => `${i === 0 ? "┏" : i === rows.length - 1 ? "┗" : "┣"} ${r}`);
   if (rows.length === 1) box[0] = `▸ ${rows[0]}`;
-  return [head, "", ...box, "", `🚩 ${BOT_NAME()}`].join("\n");
+  return [head, "", ...box, "", `*© ${BOT_NAME()}*`].join("\n");
 }
 
 /** Short caption for the delivered video itself. */
