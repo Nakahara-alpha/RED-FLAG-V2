@@ -31,10 +31,12 @@ test('details go out as a normal cover-art photo with caption (no externalAdRepl
   const [card, audio] = h.sent;
   assert.equal(card.content.image.toString(), 'cover');
   assert.equal(card.content.contextInfo, undefined);
-  assert.match(card.content.caption, /🎵 \*Last Last\*\n👤 Burna Boy\n⏱️ 2:52 · 👁️ 98\.8M views · 📅 2 years ago\n🔗 https:\/\/youtube\.com\/watch\?v=abc/);
+  assert.equal(card.content.caption, '🎧 *Your audio is on the way…*\n\n┏ *Last Last*\n┣ 🎤 Burna Boy\n┗ ⏱️ 2:52\n\n🚩 𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2');
+  assert.doesNotMatch(card.content.caption, /youtube|views|ago/); // no link, views or upload age
   assert.equal(audio.content.audio.toString(), 'mp3');
   assert.equal(audio.content.mimetype, 'audio/mp4');
   assert.equal(h.tagged[0].artist, 'Burna Boy');
+  assert.equal(h.tagged[0].title, 'Last Last');
   assert.equal(h.tagged[0].image.imageBuffer.toString(), 'cover');
   assert.deepEqual(h.removed, ['/tmp/song.mp3']);
 });
@@ -44,6 +46,17 @@ test('no cover art → plain text details; tag failure never blocks the song', a
   await h.run(['x']);
   assert.match(h.sent[0].content.text, /Last Last/);
   assert.equal(h.sent[1].content.audio.toString(), 'mp3');
+});
+
+test('song cards use the real artist and drop upload tags', async () => {
+  const card = await loadModule('rf/lib/media-card.js', { globals: { process: { env: {} } } });
+  const p = (title, author, extra = {}) => JSON.parse(JSON.stringify(card.parseSong({ title, author: { name: author }, ...extra })));
+  assert.deepEqual(p('LiSA x EIR AOI - Ignite and Rising Hope (Live)', 'Animusic'), { title: 'Ignite and Rising Hope (Live)', artist: 'LiSA x EIR AOI' });
+  assert.deepEqual(p('Burna Boy - Last Last [Official Music Video]', 'BurnaBoyVEVO'), { title: 'Last Last', artist: 'Burna Boy' });
+  assert.deepEqual(p('Calm Down (Official Lyric Video) | Rema', 'Rema - Topic'), { title: 'Calm Down', artist: 'Rema' });
+  assert.deepEqual(p('あぶく', 'ヨルシカ / n-buna Official'), { title: 'あぶく', artist: 'ヨルシカ / n-buna' });
+  assert.deepEqual(p('Song (feat. Wizkid) (Remix)', 'X'), { title: 'Song (feat. Wizkid) (Remix)', artist: 'X' });
+  assert.equal(card.songCaption({ title: 'Solo' }, 'video'), '🎬 *Your video is on the way…*\n\n▸ *Solo*\n\n🚩 𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2');
 });
 
 test('empty query, no results, and download errors get clear replies and cleanup', async () => {

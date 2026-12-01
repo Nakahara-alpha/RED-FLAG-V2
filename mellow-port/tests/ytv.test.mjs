@@ -31,9 +31,9 @@ test('a song NAME is searched, then a details card and the video are sent', asyn
   assert.equal(h.searched[0], 'あぶく');
   assert.deepEqual(h.downloaded, ['https://youtube.com/watch?v=AAAAAAAAAAA']); // >20 min result skipped
   assert.equal(h.sent[0].content.image.toString(), 'cover');
-  assert.match(h.sent[0].content.caption, /🎵 \*あぶく\*\n👤 Artist\n⏱️ 4:01 · 👁️ 1\.2M views · 📅 1 year ago[\s\S]*Sending the video/);
+  assert.equal(h.sent[0].content.caption, '🎬 *Your video is on the way…*\n\n┏ *あぶく*\n┣ 🎤 Artist\n┗ ⏱️ 4:01\n\n🚩 𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2');
   assert.equal(h.sent[1].content.video.toString(), 'h264:raw');
-  assert.equal(h.sent[1].content.caption, '🎬 あぶく');
+  assert.equal(h.sent[1].content.caption, '*あぶく* · Artist');
   assert.deepEqual(plain(h.removed), ['/tmp/v.mp4']);
 });
 
@@ -43,7 +43,7 @@ test('a YouTube link (any format) downloads that exact video, with details when 
     await h.run([link]);
     assert.deepEqual(h.downloaded, ['https://www.youtube.com/watch?v=BBBBBBBBBBB']);
     assert.deepEqual(plain(h.searched), [{ videoId: 'BBBBBBBBBBB' }]);
-    assert.match(h.sent[0].content.caption, /watch\?v=BBBBBBBBBBB/);
+    assert.match(h.sent[0].content.caption, /Your video is on the way/);
   }
   const noInfo = await harness({ search: async () => { throw new Error('lookup down'); } });
   await noInfo.run(['https://youtu.be/BBBBBBBBBBB']);

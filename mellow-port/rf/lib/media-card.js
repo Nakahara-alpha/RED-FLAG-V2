@@ -3,23 +3,50 @@
 // this is the only form everyone sees.
 export const BOT_NAME = () => process.env.BOT_NAME || "𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2";
 
-export const fmtViews = (n) => {
-  const v = Number(n) || 0;
-  if (v >= 1e9) return `${(v / 1e9).toFixed(1)}B`;
-  if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
-  if (v >= 1e3) return `${(v / 1e3).toFixed(1)}K`;
-  return String(v);
-};
+// Tags that describe the upload, not the song. Bracketed groups containing
+// these are dropped; "(Live)", "(feat. X)", "(Remix)" etc. are kept.
+const JUNK = /\b(official|music\s*video|lyric(?:s)?(?:\s*video)?|visuali[sz]er|audio|video\s*clip|m\/?v|hd|hq|4k|1080p|720p)\b/i;
 
-/** Caption for a yt-search video. `what` = "audio" | "video". */
+/** Split a YouTube upload into a clean song title and the real artist. */
+export function parseSong(video = {}) {
+  let title = String(video.title || "").replace(/\s+/g, " ").trim();
+  // Drop "| channel stuff" tails and bracketed upload tags.
+  title = title.replace(/\s*[|｜].*$/, "");
+  title = title.replace(/\s*[([【]([^)\]】]*)[)\]】]/g, (m, inner) => (JUNK.test(inner) ? "" : m)).trim();
+  let artist = "";
+  const dash = title.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+  if (dash) { artist = dash[1].trim(); title = dash[2].trim(); }
+  if (!artist) {
+    artist = String(video.author?.name || "").replace(/\s*-\s*Topic$/i, "").replace(/VEVO$/, "").replace(/\s+official$/i, "").trim();
+  }
+  title = title.replace(/^["“'‘]|["”'’]$/g, "").trim() || String(video.title || "Untitled");
+  return { title, artist };
+}
+
+/**
+ * The card shown before a download. `what` = "audio" | "video".
+ *
+ *   🎧 *Your audio is on the way…*
+ *
+ *   ┏ *Ignite and Rising Hope (Live)*
+ *   ┣ 🎤 LiSA x EIR AOI
+ *   ┗ ⏱️ 5:48
+ *
+ *   🚩 𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2
+ */
 export function songCaption(video, what = "audio") {
-  const lines = [`🎵 *${video.title}*`];
-  if (video.author?.name) lines.push(`👤 ${video.author.name}`);
-  const meta = [video.timestamp && `⏱️ ${video.timestamp}`, video.views && `👁️ ${fmtViews(video.views)} views`, video.ago && `📅 ${video.ago}`].filter(Boolean);
-  if (meta.length) lines.push(meta.join(" · "));
-  if (video.url) lines.push(`🔗 ${video.url}`);
-  lines.push("", `⬇️ Sending the ${what}…`, `*© ${BOT_NAME()}*`);
-  return lines.join("\n");
+  const { title, artist } = parseSong(video);
+  const head = what === "video" ? "🎬 *Your video is on the way…*" : "🎧 *Your audio is on the way…*";
+  const rows = [`*${title}*`, artist && `🎤 ${artist}`, video.timestamp && `⏱️ ${video.timestamp}`].filter(Boolean);
+  const box = rows.map((r, i) => `${i === 0 ? "┏" : i === rows.length - 1 ? "┗" : "┣"} ${r}`);
+  if (rows.length === 1) box[0] = `▸ ${rows[0]}`;
+  return [head, "", ...box, "", `🚩 ${BOT_NAME()}`].join("\n");
+}
+
+/** Short caption for the delivered video itself. */
+export function mediaCaption(video) {
+  const { title, artist } = parseSong(video);
+  return artist ? `*${title}* · ${artist}` : `*${title}*`;
 }
 
 /** First search result that is a real video no longer than `maxSeconds`. */

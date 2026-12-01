@@ -6,7 +6,7 @@
 // re-encoding reuse Mellow's own helpers exactly like stock .ytv
 // (lib/yt.js ytVideo = yt-dlp + cookies.txt, lib/ffmpeg.js toVideo).
 import fs from "fs";
-import { songCaption, pickVideo, youtubeId } from "../rf/lib/media-card.js";
+import { songCaption, mediaCaption, pickVideo, youtubeId } from "../rf/lib/media-card.js";
 
 const MAX_SEARCH_SECONDS = 20 * 60;        // search picks; direct links are not limited
 const MAX_INLINE_VIDEO = 64 * 1024 * 1024; // bigger files go as a document
@@ -58,7 +58,7 @@ export async function handleYtv(sock, msg, args = [], mellow = {}, injected = {}
     if (!buffer?.length) return sock.sendMessage(chatID, { text: "🎬 The download came back empty. Try again." }, { quoted: msg });
     try { buffer = await deps.toVideo(buffer); } catch { /* send the original if re-encoding fails */ }
 
-    const title = video?.title ? `🎬 ${video.title}` : undefined;
+    const title = video?.title ? mediaCaption(video) : undefined;
     if (buffer.length > MAX_INLINE_VIDEO) {
       await sock.sendMessage(chatID, { document: buffer, mimetype: "video/mp4", fileName: `${safeName(video?.title)}.mp4`, caption: title }, { quoted: msg });
     } else {

@@ -9,7 +9,7 @@
 // (lib/yt.js ytAudio = yt-dlp, node-id3), exactly what stock .play uses.
 import fs from "fs";
 
-import { songCaption, pickVideo } from "../rf/lib/media-card.js";
+import { songCaption, pickVideo, parseSong } from "../rf/lib/media-card.js";
 
 export { songCaption, pickVideo };
 
@@ -43,9 +43,10 @@ export async function handlePlay(sock, msg, args = [], mellow = {}, injected = {
 
     file = await deps.ytAudio(video.url);
     try {
+      const song = parseSong(video);
       await deps.writeTags({
-        title: video.title,
-        artist: video.author?.name,
+        title: song.title,
+        artist: song.artist || video.author?.name,
         description: video.description,
         ...(cover?.length ? { image: { mime: "image/jpeg", type: { id: 3, name: "front cover" }, imageBuffer: cover } } : {}),
       }, file);
