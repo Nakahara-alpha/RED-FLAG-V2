@@ -154,12 +154,64 @@ for (const [, , items] of SECTIONS) {
   }
 }
 
+// ── live registry ────────────────────────────────────────────────────────────
+// SECTIONS is the curated frame, but Mellow's own plugins (ytv, yta, fb, insta,
+// tiktok2, …) and anything added later live only in Mellow's command registry.
+// Mirror the registry here so the menu, help and NEXUS see EVERY real command.
+let REGISTRY = [];          // [{ name, desc, usage, example, aliases, category }]
+let registryAt = 0;
+const REGISTRY_TTL_MS = 5 * 60 * 1000;
+
+function cleanUsage(usage, name) {
+  const u = String(usage || '').replace(/\s+/g, ' ').trim().replace(/^[.!#/]/, '');
+  return u || name;
+}
+/** Pure: turn registry command objects into help entries not already curated. */
+export function registryExtras(list, curated = HELP) {
+  const out = new Map();
+  for (const c of list || []) {
+    const name = String(c?.name || '').toLowerCase().trim();
+    if (!name || curated.has(name) || out.has(name)) continue;
+    const aliases = (Array.isArray(c.aliases) ? c.aliases : []).map(a => String(a).toLowerCase()).filter(Boolean);
+    if (aliases.some(a => curated.get(a)?.name === name)) continue;
+    const usage = cleanUsage(c.usage, name);
+    out.set(name, {
+      name, usage, aliases,
+      desc: String(c.description || '').replace(/\s+/g, ' ').trim() || 'Bot command',
+      example: usage,
+      category: String(c.category || 'Other').trim() || 'Other',
+      live: true,
+    });
+  }
+  return [...out.values()];
+}
+/** Refresh the registry mirror (cheap; cached for 5 min unless forced). */
+export async function refreshRegistry(force = false) {
+  if (!force && REGISTRY.length && Date.now() - registryAt < REGISTRY_TTL_MS) return REGISTRY;
+  try {
+    const { commandHandler } = await import('../../lib/command.js');
+    // Read the Map directly: Mellow's getCommands() uses iterator .map(),
+    // which only exists on Node 22+.
+    const list = [...(commandHandler?.commands?.values() || [])].map(v => v?.command || v);
+    REGISTRY = registryExtras(list);
+    registryAt = Date.now();
+  } catch { /* not running inside Mellow (tests) — curated list only */ }
+  return REGISTRY;
+}
+// Warm up after Mellow has finished its async plugin loading (and our 5s overrides).
+setTimeout(() => { void refreshRegistry(true); }, 8000)?.unref?.();
+
+function findHelp(name) {
+  return HELP.get(name) || REGISTRY.find(e => e.name === name || e.aliases.includes(name)) || null;
+}
+
 // Expose the command catalogue so NEXUS can look up / explain real commands
 // instead of guessing. Dedupe (HELP holds aliases too), optional keyword filter.
+// Includes live registry commands (Mellow built-ins) after the curated ones.
 export function searchCommands(query = '') {
   const seen = new Set();
   const all = [];
-  for (const e of HELP.values()) {
+  for (const e of [...HELP.values(), ...REGISTRY]) {
     if (seen.has(e.name)) continue;
     seen.add(e.name);
     all.push(e);
@@ -173,7 +225,27 @@ export function searchCommands(query = '') {
     (e.usage || '').toLowerCase().includes(s));
 }
 
-export function buildMenuParts() {
+const titleCase = (s) => String(s).replace(/[-_]+/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase());
+/** Extra menu lines for registry commands missing from SECTIONS, grouped by category. */
+export function extraMenuLines(extras, p = PREFIX()) {
+  const groups = new Map();
+  for (const e of extras) {
+    if (HIDDEN_FROM_MENU.has(e.name)) continue;
+    const cat = /^red ?flag$/i.test(e.category) ? 'RED FLAG' : titleCase(e.category);
+    if (!groups.has(cat)) groups.set(cat, []);
+    groups.get(cat).push(e.name);
+  }
+  if (!groups.size) return [];
+  const cats = [...groups.keys()].sort();
+  const lines = ['', '📦 *MORE COMMANDS*'];
+  cats.forEach((cat, i) => {
+    const bar = i === cats.length - 1 ? '┗' : '┣';
+    lines.push(`${bar} *${cat}:* ${groups.get(cat).sort().map(n => `\`${p}${n}\``).join(' · ')}`);
+  });
+  return lines;
+}
+
+export function buildMenuParts(extras = REGISTRY) {
   const p = PREFIX();
   const header = `╭━━〔 🚩 *𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2* 〕━━╮\n┃ up ${fmtDuration(process.uptime() * 1000)} · prefix *${p}*`;
   const lines = [];
@@ -186,6 +258,7 @@ export function buildMenuParts() {
       lines.push(`${bar} \`${p}${name}\` — ${MENU_DESC.get(name) || desc}`);
     });
   }
+  lines.push(...extraMenuLines(extras, p));
   lines.push('', '╰━━━━━━━━━━━━━━━━━━╯', `💡 *${p}help <command>* for usage + example`);
   const body = lines.join('\n');
   return { header, body, text: `${header}\n${body}` };
@@ -215,12 +288,14 @@ async function sendMenu(sock, msg, parts) {
 export async function handleMenu(sock, msg, args) {
   // !help <command> → detailed help from the same source of truth
   const query = (args[0] || '').toLowerCase().replace(new RegExp(`^\\${PREFIX()}`), '');
+  await refreshRegistry();
   if (query) {
-    const h = HELP.get(query);
+    const h = findHelp(query);
     if (!h) return reply(sock, msg, `❓ No command called *${query}*. See *${PREFIX()}menu*.`);
     return reply(sock, msg,
       `📖 *${PREFIX()}${h.name}*\n${h.desc}\n\n` +
-      `*Usage:* \`${PREFIX()}${h.usage}\`\n*Example:* \`${h.example.startsWith('reply') ? h.example : PREFIX() + h.example}\`` +
+      `*Usage:* \`${PREFIX()}${h.usage}\`` +
+      (h.live ? '' : `\n*Example:* \`${h.example.startsWith('reply') ? h.example : PREFIX() + h.example}\``) +
       (h.aliases.length ? `\n*Aliases:* ${h.aliases.map(a => PREFIX() + a).join(', ')}` : ''));
   }
 

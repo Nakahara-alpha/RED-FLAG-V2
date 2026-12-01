@@ -1,0 +1,132 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import nodePath from 'node:path';
+import { loadModule } from './support.mjs';
+
+const plain = (v) => JSON.parse(JSON.stringify(v));
+const noTimer = () => ({ unref() {} });
+
+async function menuModule() {
+  return loadModule('rf/commands/menu.js', {
+    stubs: {
+      fs: { default: { statSync() { throw new Error('none'); }, readFileSync() {} } },
+      path: { default: nodePath },
+      url: { fileURLToPath: () => '/fixture/rf/commands/menu.js' },
+      '../lib/helpers.js': { PREFIX: () => '.', reply: async () => {}, fmtDuration: () => '1m' },
+    },
+    globals: { setTimeout: noTimer, process: { env: {}, uptime: () => 60, cwd: () => '/fixture' } },
+  });
+}
+
+const MELLOW = [
+  { name: 'ytv', description: 'Download YouTube videos', usage: '.ytv <url> or reply to a YouTube video link with .ytv', category: 'Downloaders' },
+  { name: 'yta', description: 'Download YouTube audio', usage: '.yta <url>', category: 'Downloaders' },
+  { name: 'kick', description: 'Kick a member', category: 'group' },
+  { name: 'vv', description: 'curated already', category: 'Media' },          // in SECTIONS
+  { name: 'todos', description: 'alias of curated todo', category: 'redflag' }, // curated alias
+  { name: 'play', description: 'hidden on purpose', category: 'Downloaders' },  // HIDDEN_FROM_MENU
+  { name: '' }, null,
+];
+
+test('registry commands missing from the curated menu are picked up with their details', async () => {
+  const m = await menuModule();
+  const extras = plain(m.registryExtras(MELLOW));
+  const names = extras.map(e => e.name);
+  assert.ok(names.includes('ytv') && names.includes('yta') && names.includes('kick'));
+  assert.ok(!names.includes('vv'));     // curated entry wins
+  assert.ok(!names.includes('todos'));  // already a curated alias
+  const ytv = extras.find(e => e.name === 'ytv');
+  assert.equal(ytv.usage, 'ytv <url> or reply to a YouTube video link with .ytv');
+  assert.equal(ytv.live, true);
+});
+
+test('menu shows a MORE COMMANDS section grouped by category, respecting hidden commands', async () => {
+  const m = await menuModule();
+  const extras = m.registryExtras(MELLOW);
+  const { text } = m.buildMenuParts(extras);
+  assert.match(text, /📦 \*MORE COMMANDS\*/);
+  assert.match(text, /\*Downloaders:\* `\.ytv` · `\.yta`|\*Downloaders:\* `\.yta` · `\.ytv`/);
+  assert.match(text, /\*Group:\* `\.kick`/);
+  assert.doesNotMatch(text, /`\.play`/);
+  // Curated frame is still there, and the footer stays last.
+  assert.match(text, /🛡️ \*PROTECTION\*/);
+  assert.match(text.trim().split('\n').at(-1), /help <command>/);
+  // No registry → no extra section.
+  assert.doesNotMatch(m.buildMenuParts([]).text, /MORE COMMANDS/);
+});
+
+async function tiktokModule(deps = {}) {
+  const sent = [], logs = [];
+  const mod = await loadModule('plugins/rf-tiktok.js', {
+    stubs: {
+      fs: { default: {} }, path: { default: nodePath },
+      '../rf/lib/helpers.js': {
+        getText: (m) => m?.conversation || '', quotedInfo: () => null,
+        fetchJson: async () => { throw new Error('offline'); },
+        fetchBuffer: async (u) => { if (deps.badImages) throw new Error('img down'); return Buffer.from(`buf:${u}`); },
+      },
+    },
+    globals: {
+      setTimeout: noTimer, URL,
+      console: { log() {}, warn() {}, error: (...a) => logs.push(a.join(' ')) },
+      fetch: async () => { throw new Error('offline'); },
+    },
+  });
+  const sock = { sendMessage: async (jid, content, opts) => { sent.push({ jid, content, opts }); return { key: {} }; } };
+  return { mod, sock, sent, logs };
+}
+
+test('TikTok links are found with or without a scheme; other hosts are ignored', async () => {
+  const { mod } = await tiktokModule();
+  assert.equal(mod.extractTikTokUrl('look vm.tiktok.com/ZMabc123/ lol'), 'https://vm.tiktok.com/ZMabc123/');
+  assert.equal(mod.extractTikTokUrl('https://www.tiktok.com/@a/video/123?x=1).'), 'https://www.tiktok.com/@a/video/123?x=1');
+  assert.equal(mod.extractTikTokUrl('https://youtube.com/watch?v=x'), null);
+  assert.equal(mod.absoluteTikwm('/video/media/play/1.mp4'), 'https://www.tikwm.com/video/media/play/1.mp4');
+  assert.equal(mod.absoluteTikwm('https://x/y.mp4'), 'https://x/y.mp4');
+});
+
+test('when TikWM fails, the yt-dlp downloader (same as .ytv) delivers the video', async () => {
+  const h = await tiktokModule();
+  const ok = await h.mod.downloadTikTok(h.sock, 'chat', { key: {} }, 'https://vm.tiktok.com/x/', {
+    tikwmLookup: async () => { throw new Error('Free Api Limit'); },
+    ytDlpVideo: async () => Buffer.from('mp4-bytes'),
+    galleryFiles: async () => { throw new Error('should not run'); },
+  });
+  assert.equal(ok, true);
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.sent[0].content.video.toString(), 'mp4-bytes');
+  assert.equal(h.sent[0].content.caption, '🎵 TikTok');
+});
+
+test('TikWM slideshow images (relative paths) are sent before its audio-only play link', async () => {
+  const h = await tiktokModule();
+  const ok = await h.mod.downloadTikTok(h.sock, 'chat', { key: {} }, 'https://vm.tiktok.com/x/', {
+    tikwmLookup: async () => ({ title: 'my post', images: ['/img/1.jpg', { url: 'https://cdn/2.jpg' }], play: '/music.mp3' }),
+  });
+  assert.equal(ok, true);
+  assert.deepEqual(h.sent.map(s => s.content.image.toString()), ['buf:https://www.tikwm.com/img/1.jpg', 'buf:https://cdn/2.jpg']);
+  assert.equal(h.sent[0].content.caption, '🎵 my post');
+  assert.equal(h.sent[1].content.caption, undefined);
+});
+
+test('gallery-dl covers posts the others miss, and total failure is logged with every reason', async () => {
+  const g = await tiktokModule();
+  const ok = await g.mod.downloadTikTok(g.sock, 'chat', { key: {} }, 'https://vm.tiktok.com/x/', {
+    tikwmLookup: async () => { throw new Error('busy'); },
+    ytDlpVideo: async () => { throw new Error('Unsupported URL'); },
+    galleryFiles: async () => [{ kind: 'image', buffer: Buffer.from('a') }, { kind: 'image', buffer: Buffer.from('b') }],
+  });
+  assert.equal(ok, true);
+  assert.equal(g.sent.length, 2);
+
+  const f = await tiktokModule();
+  const failed = await f.mod.downloadTikTok(f.sock, 'chat', { key: {} }, 'https://vm.tiktok.com/x/', {
+    tikwmLookup: async () => { throw new Error('busy'); },
+    ytDlpVideo: async () => { throw new Error('Unsupported URL'); },
+    galleryFiles: async () => { throw new Error('gallery-dl was not installed'); },
+    ruhendLookup: async () => null,
+  });
+  assert.equal(failed, false);
+  assert.equal(f.sent.length, 0);
+  assert.match(f.logs.join('\n'), /tikwm: busy \| yt-dlp: Unsupported URL \| gallery-dl: gallery-dl was not installed \| ruhend: no video/);
+});

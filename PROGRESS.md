@@ -1213,3 +1213,11 @@ Deploy instructions: mellow-port/LAUNCHER-RECOVERY.md. NOT DEPLOYED: replace
 - NEXUS: `open_viewonce` handles text; `send_message` gains `view_once`; arsenal lines added. `unwrapMessage` now peels stacked wrappers; `isViewOnce` detects text.
 - Sound stickers NOT implemented: no proto field in Baileys 7.0.0-rc14 or master.
 - Tests 42/42 (9 new); real Baileys protobuf round-trip verified. Not live-tested. Powerpack rebuilt (62 entries). Deploy: `mellow-port/VIEWONCE-UPDATE.md`.
+
+## 2026-12-01 — Menu/NEXUS see every command; TikTok fallback chain
+
+- Root causes: menu + NEXUS `get_commands` read only the curated SECTIONS list; NEXUS `commandArsenal()` (live registry) was never called.
+- `rf/commands/menu.js`: live registry mirror (`refreshRegistry`, `registryExtras`), auto "📦 MORE COMMANDS" section grouped by category, `.help` fallback, `searchCommands` includes registry. Reads the command Map directly (Mellow `getCommands()` needs Node 22).
+- `rf/services/nexus.js`: arsenal warmed at boot and refreshed every 5 min, curated text preferred; `get_commands` refreshes the registry.
+- `plugins/rf-tiktok.js`: TikWM (images first, relative paths fixed) → yt-dlp via Mellow `lib/yt.js` (what .ytv uses) → gallery-dl → ruhend; scheme-less links; one log line with every failure reason.
+- Tests 48/48. Not live-tested. Deploy: `mellow-port/MENU-TIKTOK-UPDATE.md`.

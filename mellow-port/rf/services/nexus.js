@@ -14,7 +14,7 @@ import { wat, parseWhen, fmtDT, fetchBuffer, fetchJson, groupMeta, botIsAdmin, j
 import { sudoBlocked } from '../lib/sudo-guard.js';
 import { nextOccurrence } from '../commands/productivity.js';
 import { fetchHeadlines } from '../commands/news.js';
-import { searchCommands } from '../commands/menu.js';
+import { searchCommands, refreshRegistry } from '../commands/menu.js';
 import { sendViewOnceText, quotedViewOnceText } from '../commands/viewonce.js';
 import { formatRevealedText } from '../lib/viewonce.js';
 import { airingBetween } from '../services/anime.js';
@@ -763,7 +763,8 @@ const TOOLS = [
     name: 'get_commands',
     description: "Look up the bot's manual slash-commands (the ones the owner types with the prefix, like .menu, .sticker, .play). Use when he asks 'what's the command for X', 'how do I Y', or 'what can the bot do'. Optional keyword filters the list. You can RUN any of these yourself with run_command.",
     parameters: S({ query: str('optional keyword to filter commands') }, []),
-    run: ({ query }) => {
+    run: async ({ query }) => {
+      await refreshRegistry();
       const rows = searchCommands(query || '');
       if (!rows.length) return { error: `no command matches "${query}"` };
       const p = PREFIX();
@@ -1381,6 +1382,8 @@ const ANTI_SLOP = `NEVER DO THIS
 // to faking things: that ignorance is exactly how it invented Hamilton lyrics
 // AND how it said "Sent. Check your DMs." instead of running "vv me".
 let ARSENAL_LINES = null;
+let ARSENAL_AT = 0;
+const ARSENAL_TTL_MS = 5 * 60 * 1000; // rebuild so late-loading/new plugins appear
 let commandArsenalLoading = false;
 // The commands NEXUS keeps needing where the registry text alone doesn't sell
 // the point ("vv me" saves a view-once into the owner's DM). These override the
@@ -1411,17 +1414,26 @@ function clipInfo(s, n = 96) {
   return t.length <= n ? t : t.slice(0, n - 1).replace(/\s+\S*$/, '') + '…';
 }
 function commandArsenal() {
-  if (ARSENAL_LINES || commandArsenalLoading) return ARSENAL_LINES;
+  if (commandArsenalLoading) return ARSENAL_LINES;
+  if (ARSENAL_LINES && Date.now() - ARSENAL_AT < ARSENAL_TTL_MS) return ARSENAL_LINES;
   commandArsenalLoading = true;
   import('../../lib/command.js')
     .then(({ commandHandler }) => {
       commandArsenalLoading = false;
       try {
         const lines = new Map();               // name → "name — what it does"
+        // Curated menu text beats generic registry blurbs ("RED FLAG todo").
+        const curated = new Map((searchCommands('') || []).filter(c => !c.live).map(c => [c.name, c]));
         for (const { command } of commandHandler?.commands?.values() || []) {
           const name = String(command?.name || '').toLowerCase();
           if (!name || name === 'nexus' || lines.has(name)) continue;
           if (KEY_COMMAND_HINTS.has(name)) { lines.set(name, KEY_COMMAND_HINTS.get(name)); continue; }
+          const cur = curated.get(name);
+          if (cur) {
+            const ex = clipInfo(cur.example || '', 40);
+            lines.set(name, `${name} — ${clipInfo(cur.desc, 84)}${ex ? ` · e.g. ${ex}` : ''}`);
+            continue;
+          }
           const info = clipInfo(command?.description || '', 84);
           const usage = clipInfo(command?.usage || '', 60);
           const line = info
@@ -1430,14 +1442,18 @@ function commandArsenal() {
           lines.set(name, line);
         }
         for (const [n, line] of KEY_COMMAND_HINTS) if (!lines.has(n)) lines.set(n, line);
-        if (lines.size) ARSENAL_LINES = [...lines.values()].sort();
+        if (lines.size) { ARSENAL_LINES = [...lines.values()].sort(); ARSENAL_AT = Date.now(); }
       } catch { /* retry on the next prompt */ }
     })
     .catch(() => { commandArsenalLoading = false; });
   return ARSENAL_LINES;
 }
 
+// Warm the live arsenal once Mellow has loaded its plugins (and our 5s overrides).
+setTimeout(() => { commandArsenal(); }, 9000)?.unref?.();
+
 export function buildSystemPrompt(ctx = {}) {
+  commandArsenal(); // refresh in the background; this turn uses the latest snapshot
   const now = wat();
   const owner = process.env.OWNER_NAME || 'the owner';
   const persona = process.env.NEXUS_PERSONA?.trim() || defaultPersona(owner);

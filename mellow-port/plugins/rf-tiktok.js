@@ -7,6 +7,8 @@
 // free-tier rate limit, downloads the media through the bot (so WhatsApp gets
 // real bytes instead of an expiring hotlink), and supports both video and
 // photo-slideshow posts.
+import fs from "fs";
+import path from "path";
 import {
   getText, fetchJson, fetchBuffer, quotedInfo,
 } from "../rf/lib/helpers.js";
@@ -25,10 +27,14 @@ function serialise(fn) {
   return run;
 }
 
-function extractTikTokUrl(text) {
-  const m = String(text || "").match(/https?:\/\/[^\s<>"']+/i);
+export function extractTikTokUrl(text) {
+  const str = String(text || "");
+  // Pasted links often lose their scheme ("vm.tiktok.com/xyz").
+  const m = str.match(/https?:\/\/[^\s<>"']+/i)
+    || str.match(/(?:^|\s)((?:[\w-]+\.)?tiktok\.com\/[^\s<>"']+)/i);
   if (!m) return null;
-  const raw = m[0].replace(/[)\].,!?]+$/g, "");
+  let raw = (m[1] || m[0]).trim().replace(/[)\].,!?]+$/g, "");
+  if (!/^https?:\/\//i.test(raw)) raw = `https://${raw}`;
   let u;
   try { u = new URL(raw); } catch { return null; }
   const host = u.hostname.toLowerCase().replace(/^www\./, "");
@@ -126,6 +132,122 @@ async function sendVideo(sock, chatId, msg, url, caption) {
   }
 }
 
+// TikWM sometimes returns site-relative media paths ("/video/media/play/…").
+export function absoluteTikwm(u) {
+  if (!u || typeof u !== "string") return null;
+  if (u.startsWith("//")) return `https:${u}`;
+  if (u.startsWith("/")) return `https://www.tikwm.com${u}`;
+  return u;
+}
+
+// Fallback 2: Mellow's own yt-dlp wrapper — the same downloader that makes
+// .ytv work on this host (uses bin/yt-dlp + cookies.txt).
+async function ytDlpVideo(url) {
+  const { ytVideo } = await import("../lib/yt.js");
+  const file = await ytVideo(url);
+  try { return fs.readFileSync(file); }
+  finally { try { fs.unlinkSync(file); } catch {} }
+}
+
+// Fallback 3: Mellow's gallery-dl wrapper (handles photo slideshows too).
+async function galleryFiles(url) {
+  const { galleryDL } = await import("../lib/gallery-dl.js");
+  const dir = await galleryDL(url);
+  try {
+    return fs.readdirSync(dir).sort().map((f) => {
+      const buffer = fs.readFileSync(path.join(dir, f));
+      const ext = path.extname(f).toLowerCase();
+      const kind = [".mp4", ".mov", ".webm", ".mkv"].includes(ext) ? "video"
+        : [".jpg", ".jpeg", ".png", ".webp"].includes(ext) ? "image"
+          : [".mp3", ".m4a", ".aac", ".ogg"].includes(ext) ? "audio" : null;
+      return { buffer, kind };
+    }).filter((f) => f.kind && f.buffer.length);
+  } finally {
+    try { await fs.promises.rm(dir, { recursive: true, force: true }); } catch {}
+  }
+}
+
+async function sendBufferVideo(sock, chatId, msg, buffer, caption) {
+  if (!buffer?.length) throw new Error("empty video");
+  if (buffer.length > MAX_VIDEO_BYTES) throw new Error("video too large");
+  await sock.sendMessage(chatId, { video: buffer, mimetype: "video/mp4", caption, fileName: "tiktok.mp4" }, { quoted: msg });
+}
+
+async function sendImages(sock, chatId, msg, urls, caption) {
+  let sent = 0;
+  for (let i = 0; i < urls.length; i++) {
+    try {
+      const buffer = await fetchBuffer(urls[i], 60000, 15 * 1024 * 1024);
+      await sock.sendMessage(chatId, { image: buffer, caption: sent === 0 ? caption : undefined }, sent === 0 ? { quoted: msg } : undefined);
+      sent++;
+    } catch (e) {
+      console.error("[RF] tiktok image failed:", e.message);
+    }
+  }
+  return sent;
+}
+
+/** Try every downloader in order; returns true once something was delivered. */
+export async function downloadTikTok(sock, chatId, msg, url, deps = {}) {
+  const lookup = deps.tikwmLookup || tikwmLookup;
+  const ytdlp = deps.ytDlpVideo || ytDlpVideo;
+  const gallery = deps.galleryFiles || galleryFiles;
+  const ruhend = deps.ruhendLookup || ruhendLookup;
+  const failures = [];
+  let caption = "🎵 TikTok";
+
+  // 1) TikWM: fast, gives title + slideshow images.
+  try {
+    const data = await lookup(url);
+    const title = cleanTitle(data);
+    if (title) caption = `🎵 ${title}`;
+    const images = (Array.isArray(data.images) ? data.images : [])
+      .map((item) => absoluteTikwm(typeof item === "string" ? item : item?.url))
+      .filter(Boolean)
+      .slice(0, MAX_IMAGES);
+    if (images.length && await sendImages(sock, chatId, msg, images, caption)) return true;
+    const videoUrl = absoluteTikwm(data.hdplay || data.play || data.wmplay);
+    if (videoUrl && await sendVideo(sock, chatId, msg, videoUrl, caption)) return true;
+    failures.push("tikwm: no deliverable media");
+  } catch (e) {
+    failures.push(`tikwm: ${e.message}`);
+  }
+
+  // 2) yt-dlp (what .ytv uses).
+  try {
+    await sendBufferVideo(sock, chatId, msg, await ytdlp(url), caption);
+    return true;
+  } catch (e) {
+    failures.push(`yt-dlp: ${e.message}`);
+  }
+
+  // 3) gallery-dl (videos and photo posts).
+  try {
+    const files = await gallery(url);
+    let sent = 0;
+    for (const f of files.slice(0, MAX_IMAGES + 1)) {
+      const first = sent === 0;
+      const payload = f.kind === "video" ? { video: f.buffer, mimetype: "video/mp4", caption: first ? caption : undefined }
+        : f.kind === "image" ? { image: f.buffer, caption: first ? caption : undefined }
+          : { audio: f.buffer, mimetype: "audio/mpeg" };
+      try { await sock.sendMessage(chatId, payload, first ? { quoted: msg } : undefined); sent++; }
+      catch (e) { failures.push(`gallery-dl send: ${e.message}`); }
+    }
+    if (sent) return true;
+    failures.push("gallery-dl: no files");
+  } catch (e) {
+    failures.push(`gallery-dl: ${e.message}`);
+  }
+
+  // 4) ruhend-scraper.
+  const fallback = await ruhend(url);
+  if (fallback?.video && await sendVideo(sock, chatId, msg, fallback.video, caption)) return true;
+  failures.push("ruhend: no video");
+
+  console.error(`[RF] tiktok failed for ${url} — ${failures.join(" | ")}`);
+  return false;
+}
+
 const command = {
   name: "tiktok",
   description: "Download a TikTok video or photo post",
@@ -135,7 +257,7 @@ const command = {
   execute: async (sock, msg, args = [], mellow = {}) => {
     const chatId = mellow.chatID || msg.key.remoteJid;
     const quoted = mellow.quotedMessage
-      ? (mellow.quotedMessageText || getText(mellow.quotedMessage))
+      ? (mellow.quotedLink || mellow.quotedMessageText || getText(mellow.quotedMessage))
       : (quotedInfo(msg)?.message ? getText(quotedInfo(msg).message) : "");
     const hinted = args.join(" ").trim();
     const url = extractTikTokUrl(hinted) || extractTikTokUrl(quoted);
@@ -147,55 +269,12 @@ const command = {
       return;
     }
 
-    let data;
-    try {
-      data = await tikwmLookup(url);
-    } catch (e) {
-      const fallback = await ruhendLookup(url);
-      if (fallback?.video) {
-        const ok = await sendVideo(sock, chatId, msg, fallback.video, cleanTitle(fallback));
-        if (ok) return;
-      }
-      console.error("[RF] tiktok lookup failed:", e.message);
+    const ok = await downloadTikTok(sock, chatId, msg, url);
+    if (!ok) {
       await sock.sendMessage(chatId, {
-        text: "🎵 TikTok download failed — the link may be private, region-locked, or the service is busy. Try again in a moment.",
+        text: "🎵 TikTok download failed on every downloader — the post may be private, deleted or region-locked. The console has the exact reason ([RF] tiktok failed …).",
       }, { quoted: msg });
-      return;
     }
-
-    const videoUrl = data.hdplay || data.play || data.wmplay;
-    const title = cleanTitle(data);
-    const caption = title ? `🎵 ${title}` : "🎵 TikTok";
-
-    if (videoUrl) {
-      const ok = await sendVideo(sock, chatId, msg, videoUrl, caption);
-      if (ok) return;
-    }
-
-    const images = (Array.isArray(data.images) ? data.images : [])
-      .map((item) => (typeof item === "string" ? item : item?.url))
-      .filter(Boolean)
-      .slice(0, MAX_IMAGES);
-    if (images.length) {
-      let sent = 0;
-      for (let i = 0; i < images.length; i++) {
-        try {
-          const buffer = await fetchBuffer(images[i], 60000, 15 * 1024 * 1024);
-          await sock.sendMessage(chatId, {
-            image: buffer,
-            caption: i === 0 ? caption : undefined,
-          }, i === 0 ? { quoted: msg } : undefined);
-          sent++;
-        } catch (e) {
-          console.error("[RF] tiktok image failed:", e.message);
-        }
-      }
-      if (sent) return;
-    }
-
-    await sock.sendMessage(chatId, {
-      text: "🎵 That post has no downloadable video or images (it may be private or region-locked).",
-    }, { quoted: msg });
   },
 };
 
