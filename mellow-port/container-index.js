@@ -111,6 +111,11 @@ const cleanupDisk = () => {
   console.log("[RF] cleaning caches + PM2 logs to keep the disk quota healthy...");
   try { execSync("yarn cache clean", {stdio: "ignore"}); } catch {}
   try { execSync("npm cache clean --force", {stdio: "ignore"}); } catch {}
+  // Download leftovers, old media copies, extra backups, big logs — files only
+  // (the bot itself also runs this every 30 min). See rf/services/janitor.js.
+  if (existsSync(path.resolve("mellow-md/rf/services/janitor.js"))) {
+    try { execSync(`"${process.execPath}" rf/services/janitor.js`, {stdio: "inherit", cwd: "mellow-md", timeout: 120000}); } catch {}
+  }
   try {
     const pm2Logs = path.join(os.homedir(), ".pm2", "logs");
     if (existsSync(pm2Logs)) {

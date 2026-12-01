@@ -112,6 +112,7 @@ async function tick() {
     try { await fireAnimeReleases(now); } catch (e) { console.error('[RF] anime-releases:', e); }
     try { await fireNightlyBackup(now); } catch (e) { console.error('[RF] backup:', e); }
     try { await cleanupCache(now); } catch (e) { console.error('[RF] cache-cleanup:', e); }
+    fireJanitor(now); // disk cleanup runs in the background
   } finally {
     ticking = false;
   }
@@ -268,6 +269,25 @@ async function fireScheduledMessages(now) {
   }
 }
 
+// ── disk janitor (rf/services/janitor.js): every 30 min + a nightly deep-ish pass ──
+const JANITOR_EVERY_MS = 30 * 60 * 1000;
+let lastJanitor = 0;
+let janitorRunning = false;
+function fireJanitor(now) {
+  if (janitorRunning) return;
+  const t = wat(now);
+  const day = t.format('YYYY-MM-DD');
+  const nightly = t.hour() === 3 && getConfig(GLOBAL, 'janitor_nightly', '') !== day; // 03:xx WAT, after the 02:00 backup
+  if (!nightly && now - lastJanitor < JANITOR_EVERY_MS) return;
+  lastJanitor = now;
+  if (nightly) setConfig(GLOBAL, 'janitor_nightly', day);
+  janitorRunning = true;
+  import('./janitor.js')
+    .then(({ runJanitor }) => runJanitor({ nightly }))
+    .catch((e) => console.error('[RF] janitor:', e.message))
+    .finally(() => { janitorRunning = false; });
+}
+
 // ── NEXUS autopilot (rf/services/autopilot.js) ──────────────────────────────
 let autopilotRunning = false;
 function fireAutopilot(now) {
@@ -381,9 +401,9 @@ export async function buildDigest() {
   return lines.join('\n');
 }
 
-// ── DB backup (HARDEN #9): nightly at 02:00 WAT, keep last 7 ─────────────────
+// ── DB backup (HARDEN #9): nightly at 02:00 WAT, keep last 3 (BACKUP_KEEP) ───
 const BACKUP_DIR = path.join(MEDIA_DIR, '../backups');
-const BACKUP_KEEP = 7;
+const BACKUP_KEEP = Math.max(1, parseInt(process.env.BACKUP_KEEP, 10) || 3); // each is a full DB copy
 
 export async function makeBackup() {
   if (!fs.existsSync(BACKUP_DIR)) fs.mkdirSync(BACKUP_DIR, { recursive: true });

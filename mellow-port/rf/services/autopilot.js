@@ -95,7 +95,7 @@ export const AUTOPILOT_BLOCKED_COMMANDS = new Set([
   'block', 'unblock', 'setsudo', 'delsudo', 'getsudo', 'setvar', 'delvar', 'getvar', 'allvars', 'plugin', 'delplugin',
   'restart', 'update', 'session', 'sessionid', 'sid', 'task', 'tasks', 'cron', 'backup', 'antilink', 'antiword',
   'antidelete', 'antivo', 'welcome', 'goodbye', 'enable', 'disable', 'autostatus', 'addpp', 'rmpp', 'prefix', 'aza',
-  'delete', 'edit', 'vo', 'pc', 'relay', 'esp', 'led', 'ttt', 'nexus', 'nx', 'menu', 'help',
+  'delete', 'edit', 'vo', 'pc', 'relay', 'esp', 'led', 'ttt', 'nexus', 'nx', 'menu', 'help', 'clean',
 ]);
 const MAX_COMMANDS_PER_CHECKIN = 2;
 

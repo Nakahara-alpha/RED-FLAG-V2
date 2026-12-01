@@ -128,6 +128,7 @@ const SECTIONS = [
   ['⚙️', 'SYSTEM', [
     ['ping', 'ping', 'Latency + uptime', 'ping'],
     ['session', 'session · session backup · session id', 'Session health, backups, your own RF~ session ID', 'session', ['sessionid', 'sid']],
+    ['clean', 'clean · clean deep', 'Free disk space now + see what uses it (auto every 30 min)', 'clean', ['cleanup', 'storage']],
     ['update', 'update', 'Pull the latest code from GitHub & restart', 'update', ['upgrade']],
     ['nexus', 'nexus <anything> · memory · reset · auto on|off|now|freedom watch|free|full|every 2h|quiet 23-8|orders add <text>', 'Your AI brain — talk naturally; it acts with its tools, remembers, schedules, and on autopilot checks in on you with free will', 'nexus auto on', ['nx']],
     ['menu', 'menu · help <command>', 'This menu / per-command help', 'help pomo', ['help', 'rf']],
