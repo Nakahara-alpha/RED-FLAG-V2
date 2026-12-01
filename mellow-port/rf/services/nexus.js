@@ -15,8 +15,8 @@ import { sudoBlocked } from '../lib/sudo-guard.js';
 import { nextOccurrence } from '../commands/productivity.js';
 import { fetchHeadlines } from '../commands/news.js';
 import { searchCommands, refreshRegistry } from '../commands/menu.js';
-import { sendViewOnceText, quotedViewOnceText } from '../commands/viewonce.js';
-import { formatRevealedText } from '../lib/viewonce.js';
+import { sendViewOnceText, quotedViewOnceText, resolveViewOnceMedia, revealFailureText } from '../commands/viewonce.js';
+import { formatRevealedText, mediaPayload } from '../lib/viewonce.js';
 import { airingBetween } from '../services/anime.js';
 import {
   aiChat, claudeComplete, claudeReady, currentClaudeModel, currentProvider,
@@ -1022,7 +1022,11 @@ const TOOLS = [
       const inner = unwrapMessage(q.message) || {};
       const type = contentTypeOf(q.message);
       if (!wrapped && !isViewOnce(q.message)) {
-        return { error: `the message he replied to is ${type === 'text' ? 'plain text' : `a plain ${type}`} — not a view-once. Nothing to open, nothing was sent.` };
+        // The quote may have lost its view-once marks; a copy saved on arrival still counts.
+        const saved = await resolveViewOnceMedia(q.message, q.stanzaId);
+        if (!(saved.ok && saved.source === 'cache')) {
+          return { error: `the message he replied to is ${type === 'text' ? 'plain text' : `a plain ${type}`} — not a view-once. Nothing to open, nothing was sent.` };
+        }
       }
       const mediaNode = inner.imageMessage || inner.videoMessage || inner.audioMessage || inner.documentMessage || inner.stickerMessage;
       const dest = String(to || 'me').trim().toLowerCase();
@@ -1036,6 +1040,15 @@ const TOOLS = [
         jid = `${num}@s.whatsapp.net`;
         label = `your DM (+${num})`;
       }
+      // A wrapper WhatsApp emptied may still be media the bot saved on arrival.
+      const early = !mediaNode && !inner.extendedTextMessage && !inner.conversation ? await resolveViewOnceMedia(q.message, q.stanzaId) : null;
+      if (early?.ok) {
+        const p = mediaPayload(early.kind, early.buffer, early.node);
+        if (p) {
+          try { await sock.sendMessage(jid, p); } catch (e) { return { error: `sending failed: ${e.message}. Nothing was sent.` }; }
+          return { ok: true, summary: `opened the view-once and sent the ${early.kind} to ${label}`, deliveredMedia: true, delivered: true };
+        }
+      }
       if (!mediaNode) {
         // View-once TEXT (or a wrapper WhatsApp emptied): reveal from the quote or the live cache.
         const got = quotedViewOnceText(q.message, q.stanzaId);
@@ -1048,22 +1061,16 @@ const TOOLS = [
         catch (e) { return { error: `sending failed: ${e.message}. Nothing was sent.` }; }
         return { ok: true, summary: `opened the view-once text and sent it to ${label}`, delivered: true };
       }
-      let buffer;
-      try { buffer = await downloadQuoted(msg); }
-      catch (e) { return { error: `couldn't download the view-once (${e.message}) — it may have expired. Nothing was sent.` }; }
-      if (!buffer?.length) return { error: "couldn't download the view-once (empty file) — it may have expired. Nothing was sent." };
-      const caption = mediaNode.caption || '';
-      const payload =
-        type === 'image' ? { image: buffer, caption } :
-        type === 'video' ? { video: buffer, caption } :
-        type === 'audio' ? { audio: buffer, mimetype: mediaNode.mimetype || 'audio/ogg; codecs=opus', ptt: !!mediaNode.ptt } :
-        type === 'document' ? { document: buffer, fileName: mediaNode.fileName || 'file' } :
-        type === 'sticker' ? { sticker: buffer } :
-        null;
-      if (!payload) return { error: `the view-once holds a ${type || 'unknown'} that can't be re-sent. Nothing was sent.` };
+      const got = await resolveViewOnceMedia(q.message, q.stanzaId);
+      if (!got.ok) {
+        console.error(`[RF-VV] open_viewonce failed (${got.reason}): ${got.detail}`);
+        return { error: `${revealFailureText(got.reason).replace(/^👁️ /, '')} Nothing was sent.` };
+      }
+      const payload = mediaPayload(got.kind, got.buffer, got.node || mediaNode);
+      if (!payload) return { error: `the view-once holds a ${got.kind || 'unknown'} that can't be re-sent. Nothing was sent.` };
       try { await sock.sendMessage(jid, payload); }
       catch (e) { return { error: `sending failed: ${e.message}. Nothing was sent.` }; }
-      return { ok: true, summary: `opened the view-once and sent the ${type} to ${label}`, deliveredMedia: true, delivered: true };
+      return { ok: true, summary: `opened the view-once and sent the ${got.kind} to ${label}`, deliveredMedia: true, delivered: true };
     },
   },
   {
@@ -1406,7 +1413,7 @@ const KEY_COMMAND_HINTS = new Map([
   ['unblock', 'unblock <number / reply / @mention> — lift a block; works in ANY chat, DMs included'],
   ['setsudo', 'setsudo <number / reply / @mention> — trusted-helper access (everyday commands only, never group-destructive or bot-security ones)'],
   ['delsudo', 'delsudo <number / reply / @mention> — remove someone from sudo'],
-  ['asticker', 'asticker — SOUND sticker (plays when tapped): reply to a video with sound → sticker with its audio; reply to a voice note/song to save its sound, then reply to any sticker/image/silent video with asticker to add it. Options mix freely: "crop" fills the square instead of bars (landscape clips!), "crop left/right/top/bottom" or "crop 30%" picks the part kept, "1:05" starts picture+sound at 1:05, "8s" sets the length (max 15), "saved" uses the saved sound on a video — e.g. "asticker crop right 0:12 6s"'],
+  ['asticker', 'asticker — SOUND sticker (plays when tapped): reply to a video with sound → sticker with its audio; reply to a voice note/song to save its sound, then reply to any sticker/image/silent video with asticker to add it. Options mix freely: "crop" fills the square instead of bars (landscape clips!), "crop left/right/top/bottom" or "crop 30%" picks the part kept, "1:05" starts picture+sound at 1:05, "video 0:12" / "sound 1:05" move just one, "8s" sets the length (max 15), "saved" uses the saved sound on a video — e.g. "asticker crop right video 0:12 sound 1:05 6s"'],
   ['toimg', 'toimg — convert the replied sticker back to an image'],
   ['take', 'take — repack the replied sticker'],
   ['menu', 'menu — full command list; for command questions use get_commands, never run menu in the chat'],

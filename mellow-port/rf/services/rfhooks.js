@@ -10,7 +10,7 @@ import { syncSavedContacts } from "../lib/contact-sync.js";
 import { checkAntiword } from "./antiword.js";
 import { brandContent } from "../branding.mjs";
 import { startSocketHealth } from "./socket-health.js";
-import { captureViewOnce } from "../commands/viewonce.js";
+import { captureViewOnce, cacheViewOnceMedia } from "../commands/viewonce.js";
 
 export async function attachRf(sock) {
   console.log(`[RF] bot account: ${sock?.user?.id || "?"} (lid: ${sock?.user?.lid || "none"})`);
@@ -120,12 +120,16 @@ export async function attachRf(sock) {
     }
   });
 
-  // View-once auto-save (.antivo): live view-once text/media → owner's DM.
-  // Off unless enabled per chat or globally; replayed history is ignored.
+  // View-once: save the media the moment it arrives (so .vv works even after
+  // WhatsApp strips the key from replies / deletes opened media), then the
+  // optional .antivo auto-forward to the owner's DM. Replayed history ignored.
   sock.ev.on("messages.upsert", async (ev) => {
     if (ev?.type !== "notify") return;
     for (const m of ev?.messages || []) {
-      try { await captureViewOnce(sock, m); }
+      let saved = null;
+      try { saved = await cacheViewOnceMedia(sock, m); }
+      catch (e) { console.error("[RF-VV] view-once save failed:", e.message); }
+      try { await captureViewOnce(sock, m, { prefetched: saved?.buffer }); }
       catch (e) { console.error("[RF] view-once capture failed:", e.message); }
     }
   });

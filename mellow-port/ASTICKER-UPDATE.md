@@ -27,11 +27,12 @@ note. The patch is idempotent and compatible with upstream's own copy.
 | `crop left` / `right` / `top` / `bottom` / `centre` | which part of the frame to keep |
 | `crop 30%` | exact position along the long side (0% = left/top, 100% = right/bottom) |
 | `fit` | whole frame with transparent bars (the default) |
-| `1:05` | start at 1:05: picture and sound now both start there (before, only the sound did) |
+| `1:05` | start picture and sound at 1:05 |
+| `video 0:12` / `sound 1:05` | move just the picture / just the sound (e.g. visuals from one moment, the drop from another) |
 | `8s` | length, 1-15 seconds |
 | `saved` | use your saved sound on a video |
 
-Example: `.asticker crop right 0:12 6s`. Crop also works when adding a saved sound to an
+Example: `.asticker crop right video 0:12 sound 1:05 6s`. Crop also works when adding a saved sound to an
 image. An existing sticker is already square, so crop is ignored for it.
 
 Aliases: `.astick`, `.astik`, `.soundsticker`, `.ssticker`. Sounds are capped at 15s.

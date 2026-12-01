@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import nodePath from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadModule } from './support.mjs';
 
 const plain = (v) => JSON.parse(JSON.stringify(v));
@@ -7,10 +11,16 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
 const CHAT = 'fixture-chat@s.whatsapp.net';
 const GROUP = 'fixture-group@g.us';
 
-function stubs({ config = new Map(), cache = new Map(), relays = [], dms = [], downloads = [], downloadResult } = {}) {
+function stubs({ config = new Map(), cache = new Map(), relays = [], dms = [], downloads = [], downloadResult, contentDownload } = {}) {
   const key = (c, k) => `${c}\u0000${k}`;
   return {
+    fs: { default: fs }, path: { default: nodePath }, url: { fileURLToPath },
     '@whiskeysockets/baileys': {
+      async downloadContentFromMessage(node, kind) {
+        downloads.push(['content', kind, node]);
+        if (contentDownload) return contentDownload(node, kind);
+        throw new Error('no fixture');
+      },
       generateWAMessageFromContent: (jid, message) => ({ key: { id: `out-${relays.length + 1}`, remoteJid: jid }, message }),
       async downloadMediaMessage(m) {
         downloads.push(m);
@@ -203,4 +213,93 @@ test('.vv reveals view-once text here or to the owner, and refuses plain text', 
   assert.match(sent[2].content.text, /hid that view-once text/);
   await vv.execute(sock, msg('x'), [], { ...m, quotedMessage: { conversation: 'hello' } });
   assert.match(sent[3].content.text, /not a view-once/);
+});
+
+
+// ── view-once media: saved on arrival, revealed in layers ────────────────────
+const tmpDir = () => fs.mkdtempSync(nodePath.join(os.tmpdir(), 'rf-vv-'));
+const voImage = (extra = {}) => ({ viewOnceMessageV2: { message: { imageMessage: { viewOnce: true, caption: 'cap', mimetype: 'image/jpeg', ...extra } } } });
+async function* chunks(...parts) { for (const p of parts) yield Buffer.from(p); }
+
+test('view-once media is saved the moment it arrives (not text, not status)', async () => {
+  const dir = tmpDir();
+  const h = await harness({ env: { VV_CACHE_DIR: dir } });
+  const saved = await h.mod.cacheViewOnceMedia(h.sock, incoming(voImage({ mediaKey: Buffer.alloc(32, 1) }), { id: 'VO1', chat: CHAT }));
+  assert.equal(saved.buffer.toString(), 'fixture-media');
+  assert.equal(fs.readFileSync(nodePath.join(dir, 'VO1.bin'), 'utf8'), 'fixture-media');
+  assert.equal(JSON.parse(fs.readFileSync(nodePath.join(dir, 'VO1.json'), 'utf8')).kind, 'image');
+  assert.equal(await h.mod.cacheViewOnceMedia(h.sock, incoming(voText, { id: 'T1', chat: CHAT })), null);
+  assert.equal(await h.mod.cacheViewOnceMedia(h.sock, incoming(voImage(), { id: 'S1', chat: 'status@broadcast' })), null);
+  assert.equal(await h.mod.cacheViewOnceMedia(h.sock, incoming({ imageMessage: {} }, { id: 'P1', chat: CHAT })), null);
+  const off = await harness({ env: { VV_CACHE_DIR: dir, VV_CACHE: '0' } });
+  assert.equal(await off.mod.cacheViewOnceMedia(off.sock, incoming(voImage(), { id: 'VO2', chat: CHAT })), null);
+});
+
+test('.vv reveal order: saved copy → quoted copy with key → stored original (JSON-revived key)', async () => {
+  const dir = tmpDir();
+  // 1) saved on arrival wins even when the quote has no key at all
+  const a = await harness({ env: { VV_CACHE_DIR: dir } });
+  await a.mod.cacheViewOnceMedia(a.sock, incoming(voImage(), { id: 'SAVED', chat: CHAT }));
+  let r = await a.mod.resolveViewOnceMedia(voImage(), 'SAVED');
+  assert.deepEqual([r.ok, r.source, r.kind, r.buffer.toString()], [true, 'cache', 'image', 'fixture-media']);
+
+  // 2) quote still carries a key → download it
+  const b = await harness({ env: { VV_CACHE_DIR: dir }, contentDownload: () => chunks('from-', 'quote') });
+  r = await b.mod.resolveViewOnceMedia(voImage({ mediaKey: Buffer.alloc(32, 7), directPath: '/x' }), 'NEW1');
+  assert.deepEqual([r.ok, r.source, r.buffer.toString()], [true, 'quote', 'from-quote']);
+
+  // 3) new WhatsApp: quote stripped → original from Mellow's store, key stored as {0:..,1:..}
+  const stored = { message: { viewOnceMessageV2: { message: { videoMessage: { viewOnce: true, directPath: '/v', mediaKey: Object.fromEntries([...Buffer.alloc(32, 9)].map((v, i) => [i, v])) } } } } };
+  const c = await harness({ env: { VV_CACHE_DIR: dir }, contentDownload: (node, kind) => {
+    assert.ok(Buffer.isBuffer(node.mediaKey) && node.mediaKey.length === 32 && node.mediaKey[0] === 9);
+    assert.equal(kind, 'video');
+    return chunks('from-store');
+  } });
+  r = await c.mod.resolveViewOnceMedia(voImage(), 'NEW2', { getStoredMessage: async (id) => (id === 'NEW2' ? stored : null) });
+  assert.deepEqual([r.ok, r.source, r.kind, r.buffer.toString()], [true, 'store', 'video', 'from-store']);
+});
+
+test('.vv failures say why: deleted by WhatsApp, no key anywhere, or not a view-once', async () => {
+  const dir = tmpDir();
+  const gone = await harness({ env: { VV_CACHE_DIR: dir }, contentDownload: () => { throw new Error('Failed to fetch stream: status code 410'); } });
+  let r = await gone.mod.resolveViewOnceMedia(voImage({ mediaKey: Buffer.alloc(32, 1) }), 'X1', { getStoredMessage: async () => null });
+  assert.equal(r.reason, 'expired');
+  assert.match(gone.mod.revealFailureText(r.reason), /already deleted/);
+
+  const none = await harness({ env: { VV_CACHE_DIR: dir } });
+  r = await none.mod.resolveViewOnceMedia(voImage(), 'X2', { getStoredMessage: async () => null });
+  assert.equal(r.reason, 'no-key');
+  assert.match(r.detail, /cache: not saved \| quote: no media key \| store: original not saved/);
+  assert.match(none.mod.revealFailureText(r.reason), /hides the key/);
+
+  r = await none.mod.resolveViewOnceMedia({ imageMessage: { mediaKey: Buffer.alloc(32, 1) } }, 'X3', { getStoredMessage: async () => null });
+  assert.equal(r.reason, 'not-view-once');
+});
+
+test('toBytes revives every way a key can come back from JSON', async () => {
+  const { mod } = await harness();
+  const want = Buffer.from([1, 2, 3]).toString('hex');
+  for (const v of [Buffer.from([1, 2, 3]), new Uint8Array([1, 2, 3]), { type: 'Buffer', data: [1, 2, 3] }, { 0: 1, 1: 2, 2: 3 }, Buffer.from([1, 2, 3]).toString('base64')]) {
+    assert.equal(mod.toBytes(v).toString('hex'), want);
+  }
+  assert.equal(mod.toBytes(null), null);
+  assert.equal(mod.toBytes({}), null);
+});
+
+test('.vv sends the saved photo even when WhatsApp stripped the quoted copy', async () => {
+  const dir = tmpDir();
+  const h = await harness({ env: { VV_CACHE_DIR: dir } });
+  await h.mod.cacheViewOnceMedia(h.sock, incoming(voImage(), { id: 'PIC1', chat: CHAT }));
+  const vv = (await loadModule('plugins/vv.js', { stubs: stubs({}), globals: { process: { env: { VV_CACHE_DIR: dir } } } })).default;
+  const sent = [];
+  const sock = { sendMessage: async (jid, content) => sent.push({ jid, content }) };
+  const msg = { key: { remoteJid: CHAT }, message: { extendedTextMessage: { text: '.vv', contextInfo: { stanzaId: 'PIC1' } } } };
+  for (const quoted of [voImage(), { viewOnceMessageV2: {} }, { imageMessage: { mimetype: 'image/jpeg' } }]) {
+    sent.length = 0;
+    await vv.execute(sock, msg, ['me'], { chatID: CHAT, botID: 'owner@s.whatsapp.net', quotedMessage: quoted });
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].jid, 'owner@s.whatsapp.net');
+    assert.equal(sent[0].content.image.toString(), 'fixture-media');
+    assert.equal(sent[0].content.caption, 'cap');
+  }
 });

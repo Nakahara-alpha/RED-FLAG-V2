@@ -10,7 +10,10 @@
 //
 // Reveal (.vv) of view-once text lives in plugins/vv.js via revealQuotedText().
 // Captured/revealed copies always go to the owner's own DM, never the chat.
-import { generateWAMessageFromContent, downloadMediaMessage } from '@whiskeysockets/baileys';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { generateWAMessageFromContent, downloadMediaMessage, downloadContentFromMessage } from '@whiskeysockets/baileys';
 import { reply, PREFIX, dmOwner, senderPhoneJid, resolvePhoneJid, jidNum, groupMeta, fmtDT } from '../lib/helpers.js';
 import { GLOBAL, getConfig, setConfig, isToggled, getCachedMsg } from '../db/queries.js';
 import { viewOnceInfo, buildViewOnceText, mediaPayload, commandContext, formatRevealedText } from '../lib/viewonce.js';
@@ -118,7 +121,7 @@ async function chatLabel(sock, chatId) {
 }
 
 /** Passive hook: forward an incoming view-once (text, and media unless mode=text) to the owner's DM. */
-export async function captureViewOnce(sock, m) {
+export async function captureViewOnce(sock, m, { prefetched } = {}) {
   const chatId = m?.key?.remoteJid;
   if (!chatId || chatId === 'status@broadcast' || m.key.fromMe || !m.message) return false;
   if (!antivoEnabled(chatId)) return false;
@@ -144,8 +147,8 @@ export async function captureViewOnce(sock, m) {
     await dmOwner(sock, `👁️ View-once ${info.kind} from ${from} in ${where} was too large to save.`);
     return true;
   }
-  let buffer;
-  try { buffer = await downloadMediaMessage(m, 'buffer', {}); }
+  let buffer = prefetched;
+  if (!buffer?.length) try { buffer = await downloadMediaMessage(m, 'buffer', {}); }
   catch (e) {
     await dmOwner(sock, `👁️ View-once ${info.kind} from ${from} in ${where} couldn't be downloaded (${e.message}).`);
     return true;
@@ -158,6 +161,162 @@ export async function captureViewOnce(sock, m) {
   // audio/stickers carry no caption — send the details separately.
   if (info.kind === 'audio' || info.kind === 'sticker') await dmOwner(sock, header);
   return true;
+}
+
+// ── view-once MEDIA: save on arrival, reveal in layers ──────────────────────
+// .vv used to download through the copy of the view-once quoted in the owner's
+// reply. Newer WhatsApp builds strip the media key from that quoted copy, and
+// the server deletes view-once media once it is opened, so .vv failed. Now:
+//   1. every view-once photo/video/voice that reaches the bot is downloaded at
+//      once into rf/data/viewonce/ (VV_CACHE_HOURS, default 48h, 300 MB cap);
+//   2. .vv reveals from that cache, then from the quoted copy (if it still has
+//      a key), then from the original in Mellow's message store;
+//   3. it logs which layer failed and why.
+const VV_DIR = () => process.env.VV_CACHE_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'viewonce');
+const VV_TTL_MS = () => (Number(process.env.VV_CACHE_HOURS) || 48) * 3600 * 1000;
+const VV_CAP_BYTES = 300 * 1024 * 1024;
+const safeId = (id) => String(id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80);
+
+/** Turn a JSON-revived binary field (Buffer JSON, {0:..,1:..}, base64) back into bytes. */
+export function toBytes(v) {
+  if (v == null) return null;
+  if (Buffer.isBuffer(v)) return v;
+  if (v instanceof Uint8Array) return Buffer.from(v);
+  if (typeof v === 'string') return v ? Buffer.from(v, 'base64') : null;
+  if (v.type === 'Buffer' && Array.isArray(v.data)) return Buffer.from(v.data);
+  if (typeof v === 'object') {
+    const keys = Object.keys(v);
+    if (keys.length && keys.every((k) => /^\d+$/.test(k))) return Buffer.from(keys.sort((a, b) => a - b).map((k) => v[k]));
+  }
+  return null;
+}
+const hasKey = (node) => (toBytes(node?.mediaKey)?.length || 0) > 0;
+function downloadable(node) {
+  return { ...node, mediaKey: toBytes(node.mediaKey), fileSha256: toBytes(node.fileSha256), fileEncSha256: toBytes(node.fileEncSha256) };
+}
+async function streamToBuffer(stream) {
+  const chunks = [];
+  for await (const c of stream) chunks.push(c);
+  return Buffer.concat(chunks);
+}
+
+function pruneCache(dir) {
+  try {
+    const now = Date.now();
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.bin')).map((f) => {
+      const st = fs.statSync(path.join(dir, f));
+      return { f, size: st.size, at: st.mtimeMs };
+    }).sort((a, b) => b.at - a.at);
+    let total = 0;
+    for (const x of files) {
+      total += x.size;
+      if (now - x.at > VV_TTL_MS() || total > VV_CAP_BYTES) {
+        fs.rmSync(path.join(dir, x.f), { force: true });
+        fs.rmSync(path.join(dir, x.f.replace(/\.bin$/, '.json')), { force: true });
+      }
+    }
+  } catch { /* best effort */ }
+}
+
+/** Save an incoming view-once's media right away. Returns { buffer } or null. */
+export async function cacheViewOnceMedia(sock, m, deps = {}) {
+  if (process.env.VV_CACHE === '0') return null;
+  const chatId = m?.key?.remoteJid;
+  if (!chatId || chatId === 'status@broadcast' || !m.message || !m.key.id) return null;
+  const info = viewOnceInfo(m.message);
+  if (!info.viewOnce || !info.node || info.kind === 'text') return null;
+  const size = Number(info.node.fileLength?.toString?.() ?? info.node.fileLength ?? 0);
+  if (size > MAX_CAPTURE_BYTES) return null;
+  const dir = VV_DIR();
+  const id = safeId(m.key.id);
+  if (fs.existsSync(path.join(dir, `${id}.bin`))) return { buffer: fs.readFileSync(path.join(dir, `${id}.bin`)) };
+  let buffer;
+  try {
+    buffer = await (deps.downloadMediaMessage || downloadMediaMessage)(m, 'buffer', {});
+  } catch (e) {
+    console.error(`[RF-VV] view-once ${info.kind} arrived but couldn't be saved (key present: ${hasKey(info.node)}): ${e.message}`);
+    return null;
+  }
+  if (!buffer?.length) return null;
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(dir, `${id}.bin`), buffer, { mode: 0o600 });
+  fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({
+    kind: info.kind, mimetype: info.node.mimetype, caption: info.node.caption || '', ptt: !!info.node.ptt,
+    fileName: info.node.fileName, chat: chatId, at: Date.now(),
+  }), { mode: 0o600 });
+  pruneCache(dir);
+  return { buffer };
+}
+
+/**
+ * Get the media of a quoted view-once: cache → quoted copy → stored original.
+ * Returns { ok:true, buffer, kind, node, source } or { ok:false, reason, detail }.
+ *   reason: 'not-view-once' | 'no-key' (nothing had a usable key) | 'expired' (WhatsApp deleted it)
+ */
+export async function resolveViewOnceMedia(quotedMessage, stanzaId, deps = {}) {
+  const info = viewOnceInfo(quotedMessage);
+  const tried = [];
+  let expired = false;
+  const id = safeId(stanzaId);
+
+  // 1) saved on arrival
+  if (id) {
+    try {
+      const dir = VV_DIR();
+      const bin = path.join(dir, `${id}.bin`);
+      if (fs.existsSync(bin)) {
+        const meta = JSON.parse(fs.readFileSync(path.join(dir, `${id}.json`), 'utf8'));
+        return { ok: true, buffer: fs.readFileSync(bin), kind: meta.kind, node: meta, source: 'cache' };
+      }
+      tried.push('cache: not saved');
+    } catch (e) { tried.push(`cache: ${e.message}`); }
+  }
+
+  const download = deps.downloadContentFromMessage || downloadContentFromMessage;
+  const attempt = async (label, node, kind) => {
+    if (!hasKey(node)) { tried.push(`${label}: no media key`); return null; }
+    try {
+      const buffer = await streamToBuffer(await download(downloadable(node), kind));
+      if (buffer.length) return buffer;
+      tried.push(`${label}: empty`);
+    } catch (e) {
+      tried.push(`${label}: ${e.message}`);
+      if (/\b(403|404|410)\b|gone|not found/i.test(e.message)) expired = true;
+    }
+    return null;
+  };
+
+  // 2) the quoted copy in the reply
+  if (info.node && info.kind !== 'text' && (info.viewOnce || info.wrapped)) {
+    const buffer = await attempt('quote', info.node, info.kind);
+    if (buffer) return { ok: true, buffer, kind: info.kind, node: info.node, source: 'quote' };
+  }
+
+  // 3) the original, as Mellow's store saved it when it arrived
+  if (id) {
+    try {
+      const getStored = deps.getStoredMessage || (async (mid) => (await import('../../lib/store.js')).default.getMessage(mid));
+      const stored = await getStored(stanzaId);
+      const orig = stored?.message ? viewOnceInfo(stored.message) : null;
+      if (!orig) tried.push('store: original not saved');
+      else if (!orig.node || orig.kind === 'text') tried.push('store: no media in original');
+      else {
+        const buffer = await attempt('store', orig.node, orig.kind);
+        if (buffer) return { ok: true, buffer, kind: orig.kind, node: orig.node, source: 'store' };
+      }
+    } catch (e) { tried.push(`store: ${e.message}`); }
+  }
+
+  const isVo = info.viewOnce || info.wrapped || info.empty;
+  const reason = !isVo ? 'not-view-once' : expired ? 'expired' : 'no-key';
+  return { ok: false, reason, detail: tried.join(' | ') };
+}
+
+/** User-facing explanation for a failed reveal. */
+export function revealFailureText(reason) {
+  if (reason === 'expired') return '👁️ WhatsApp already deleted that view-once from its servers (it was opened, or it\'s too old), and the bot hadn\'t saved it.';
+  if (reason === 'no-key') return '👁️ Newer WhatsApp hides the key for view-once media in replies, and the bot hadn\'t saved this one when it arrived (it may have come in while the bot was offline). New view-once messages are saved automatically, so .vv works on those.';
+  return 'Quoted message is not a view-once message.';
 }
 
 async function handleAntivo(sock, msg, args = []) {

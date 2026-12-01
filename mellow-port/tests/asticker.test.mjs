@@ -126,12 +126,24 @@ test('crop / position / length / start options reach the video, image and sound'
 test('parseOptions reads any mix of options', async () => {
   const { mod } = await harness();
   const o = (...a) => JSON.parse(JSON.stringify(mod.parseOptions(a)));
-  assert.deepEqual(o(), { start: null, seconds: 15, crop: null, useSaved: false });
-  assert.deepEqual(o('crop'), { start: null, seconds: 15, crop: 0.5, useSaved: false });
-  assert.deepEqual(o('left'), { start: null, seconds: 15, crop: 0, useSaved: false });
-  assert.deepEqual(o('crop', 'bottom', '1:05', '20s', 'saved'), { start: 65, seconds: 15, crop: 1, useSaved: true });
-  assert.deepEqual(o('crop', '75%', 'fit'), { start: null, seconds: 15, crop: null, useSaved: false });
+  const base = { start: null, videoStart: null, soundStart: null, seconds: 15, crop: null, useSaved: false };
+  assert.deepEqual(o(), base);
+  assert.deepEqual(o('crop'), { ...base, crop: 0.5 });
+  assert.deepEqual(o('left'), { ...base, crop: 0 });
+  assert.deepEqual(o('crop', 'bottom', '1:05', '20s', 'saved'), { ...base, start: 65, videoStart: 65, soundStart: 65, crop: 1, useSaved: true });
+  assert.deepEqual(o('crop', '75%', 'fit'), base);
   assert.equal(o('crop', '30%').start, null); // a percentage is never a start time
+  // Picture and sound can be moved separately; a bare time moves whichever isn't set.
+  assert.deepEqual(o('video', '0:12', 'sound', '1:05'), { ...base, videoStart: 12, soundStart: 65 });
+  assert.deepEqual(o('0:30', 'sound', '1:05'), { ...base, start: 30, videoStart: 30, soundStart: 65 });
+  assert.deepEqual(o('from', '1:05'), { ...base, start: 65, videoStart: 65, soundStart: 65 });
+});
+
+test('picture and sound start can differ on a video with its own sound', async () => {
+  const h = await harness();
+  await h.run({ videoMessage: { tag: 'clip' } }, ['video', '0:12', 'sound', '1:05']);
+  assert.equal(h.calls.find(c => c[0] === 'webp')[1].start, 12);
+  assert.deepEqual(h.calls.find(c => c[0] === 'ffmpeg'), ['ffmpeg', '-ss 65']);
 });
 
 test('parseStart understands m:ss, seconds and "from"', async () => {

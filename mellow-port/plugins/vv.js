@@ -1,5 +1,6 @@
 import { viewOnceInfo, commandContext, formatRevealedText } from "../rf/lib/viewonce.js";
-import { quotedViewOnceText } from "../rf/commands/viewonce.js";
+import { quotedViewOnceText, resolveViewOnceMedia, revealFailureText } from "../rf/commands/viewonce.js";
+import { mediaPayload } from "../rf/lib/viewonce.js";
 
 export default {
   name: "vv",
@@ -17,8 +18,14 @@ export default {
       // RED FLAG patch (3): view-once TEXT (WhatsApp, Nov 2026). Quoted copies
       // often arrive with the text withheld, so fall back to the live cache.
       const voInfo = viewOnceInfo(quotedMessage);
+      const stanzaId = commandContext(msg)?.stanzaId;
+      // A fully stripped quote may still be a photo/video we saved on arrival.
+      const savedMedia = voInfo.empty ? await resolveViewOnceMedia(quotedMessage, stanzaId) : null;
+      if (savedMedia?.ok) {
+        const payload = mediaPayload(savedMedia.kind, savedMedia.buffer, savedMedia.node);
+        if (payload) return sock.sendMessage(args[0] === "me" ? botID : chatID, payload);
+      }
       if (voInfo.kind === "text" || voInfo.empty) {
-        const stanzaId = commandContext(msg)?.stanzaId;
         const got = quotedViewOnceText(quotedMessage, stanzaId);
         if (!got.ok) {
           return sock.sendMessage(chatID, {
@@ -31,65 +38,16 @@ export default {
         return sock.sendMessage(args[0] === "me" ? botID : chatID, { text: revealed });
       }
 
-      let actualMessage = quotedMessage;
-
-      // RED FLAG patch (1): remember whether WhatsApp wrapped it as a view-once.
-      // The wrapper itself is proof of view-once — the inner flag can be absent
-      // on some client versions.
-      const wrapped = Boolean(
-        quotedMessage?.viewOnceMessage?.message ||
-        quotedMessage?.viewOnceMessageV2?.message ||
-        quotedMessage?.viewOnceMessageV2Extension?.message
-      );
-
-      if (quotedMessage?.viewOnceMessage?.message) {
-        actualMessage = quotedMessage.viewOnceMessage.message;
-      } else if (quotedMessage?.viewOnceMessageV2?.message) {
-        actualMessage = quotedMessage.viewOnceMessageV2.message;
-      } else if (quotedMessage?.viewOnceMessageV2Extension?.message) {
-        actualMessage = quotedMessage.viewOnceMessageV2Extension.message;
+      // RED FLAG patch (4): newer WhatsApp strips the media key from the quoted
+      // copy and deletes opened view-once media, so reveal in layers: the copy
+      // saved when it arrived → the quoted copy → the stored original.
+      const got = await resolveViewOnceMedia(quotedMessage, stanzaId);
+      if (!got.ok) {
+        if (got.reason !== "not-view-once") console.error(`[RF-VV] .vv failed (${got.reason}): ${got.detail}`);
+        return sock.sendMessage(chatID, { text: revealFailureText(got.reason) });
       }
-
-      // RED FLAG patch (2): find the media by known key. Object.keys()[0] could
-      // be a non-media field (e.g. messageContextInfo), which made this command
-      // say "not a view-once" on a perfectly good view-once.
-      const MEDIA_KEYS = ["imageMessage", "videoMessage", "audioMessage", "documentMessage", "stickerMessage"];
-      const mediaType = MEDIA_KEYS.find((k) => actualMessage[k]);
-      const media = mediaType ? actualMessage[mediaType] : null;
-
-      if (!media || (!media.viewOnce && !wrapped)) {
-        return sock.sendMessage(chatID, {
-          text: "Quoted message is not a view-once message.",
-        });
-      }
-
-      const { downloadContentFromMessage } = await import("@whiskeysockets/baileys");
-
-      const type = mediaType.replace("Message", "").toLowerCase();
-
-      const stream = await downloadContentFromMessage(media, type);
-
-      let buffer = Buffer.from([]);
-      for await (const chunk of stream) {
-        buffer = Buffer.concat([buffer, chunk]);
-      }
-
-      const sendObject = {};
-
-      if (type === "image") {
-        sendObject.image = buffer;
-        sendObject.caption = media.caption || "";
-      } else if (type === "video") {
-        sendObject.video = buffer;
-        sendObject.caption = media.caption || "";
-      } else if (type === "audio") {
-        sendObject.audio = buffer;
-        sendObject.mimetype = media.mimetype || "audio/ogg; codecs=opus";
-        sendObject.ptt = media.ptt || false;
-      } else {
-        sendObject.document = buffer;
-        sendObject.fileName = "file";
-      }
+      const sendObject = mediaPayload(got.kind, got.buffer, got.node);
+      if (!sendObject) return sock.sendMessage(chatID, { text: "Quoted message is not a view-once message." });
       if (args[0] === "me") {
         return await sock.sendMessage(botID, sendObject);
       }

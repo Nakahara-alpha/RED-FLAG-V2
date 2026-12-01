@@ -6,7 +6,8 @@
 //   options (any order, combine freely):
 //     crop | crop left/right/top/bottom/centre | crop 30%   square crop instead of bars
 //     fit                                                    whole frame, transparent bars (default)
-//     1:05                                                   start at 1:05 (picture AND sound)
+//     1:05                                                   start picture AND sound at 1:05
+//     video 0:12 / sound 1:05                                move just the picture / just the sound
 //     8s                                                     length, 1-15 seconds
 //     saved                                                  use the saved sound on a video
 //   .asticker clear | status
@@ -35,18 +36,37 @@ export function parseStart(args = []) {
 }
 
 const CROP_AT = { left: 0, top: 0, centre: 0.5, center: 0.5, middle: 0.5, right: 1, bottom: 1 };
-/** All .asticker options: { start, seconds, crop (null = fit, 0..1 = square crop position), useSaved }. */
+const isTime = (t) => /^\d+(:\d{1,2}){0,2}$/.test(t);
+const toSec = (t) => t.split(':').reduce((acc, n) => acc * 60 + Number(n), 0);
+/**
+ * All .asticker options:
+ *   { start (both), videoStart, soundStart, seconds, crop (null = fit, 0..1 = square crop position), useSaved }
+ * A bare time moves picture AND sound; "video 0:12" / "sound 1:05" move one of them.
+ */
 export function parseOptions(args = []) {
-  const o = { start: parseStart(args), seconds: STICKER_SECONDS, crop: null, useSaved: false };
+  const o = { start: null, videoStart: null, soundStart: null, seconds: STICKER_SECONDS, crop: null, useSaved: false };
+  let target = null; // 'video' | 'sound' — which start the next time belongs to
   for (const raw of args) {
     const t = String(raw).toLowerCase();
-    if (/^(crop|fill|square|zoom)$/.test(t)) { if (o.crop == null) o.crop = 0.5; }
+    if (/^(video|pic|picture|clip|visual)$/.test(t)) target = 'video';
+    else if (/^(sound|audio|song|music)$/.test(t)) target = 'sound';
+    else if (/^(from|at|start)$/.test(t)) continue;
+    else if (isTime(t)) {
+      const sec = toSec(t);
+      if (target === 'video') o.videoStart = sec;
+      else if (target === 'sound') o.soundStart = sec;
+      else o.start = sec;
+      target = null;
+    }
+    else if (/^(crop|fill|square|zoom)$/.test(t)) { if (o.crop == null) o.crop = 0.5; }
     else if (t in CROP_AT) o.crop = CROP_AT[t];
     else if (/^\d{1,3}%$/.test(t)) o.crop = Math.min(100, Number(t.slice(0, -1))) / 100;
     else if (/^(fit|pad|nocrop|full)$/.test(t)) o.crop = null;
     else if (/^\d{1,2}(s|sec|secs)$/.test(t)) o.seconds = Math.min(STICKER_SECONDS, Math.max(1, parseInt(t, 10)));
     else if (t === 'saved') o.useSaved = true;
   }
+  if (o.videoStart == null) o.videoStart = o.start;
+  if (o.soundStart == null) o.soundStart = o.start;
   return o;
 }
 const fmtTime = (sec) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
@@ -113,7 +133,7 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
   const p = PREFIX();
   const sub = String(args[0] || '').toLowerCase();
   const opt = parseOptions(args);
-  const { start, seconds, crop, useSaved } = opt;
+  const { videoStart, soundStart, seconds, crop, useSaved } = opt;
 
   const store = saved.get(key);
   const savedAudio = store && Date.now() - store.at < SAVED_TTL_MS ? store : null;
@@ -134,17 +154,18 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
     `• Then reply to a *sticker, image or video* → adds the saved sound\n\n` +
     `*Options* (mix freely):\n` +
     `• *crop* — fill the square instead of bars · *crop left / right / top / bottom* · *crop 30%*\n` +
-    `• *1:05* — start at 1:05 · *8s* — length (max ${STICKER_SECONDS}s)\n` +
+    `• *1:05* — start picture + sound at 1:05 · *video 0:12* / *sound 1:05* — move just one\n` +
+    `• *8s* — length (max ${STICKER_SECONDS}s)\n` +
     `• *saved* — use your saved sound on a video · *fit* — whole frame (default)\n\n` +
-    `e.g. *${p}asticker crop right 0:12 6s* · *${p}asticker clear*`;
+    `e.g. *${p}asticker crop right video 0:12 sound 1:05 6s* · *${p}asticker clear*`;
   if (!q) return reply(sock, msg, usage);
 
   try {
     if (q.audioMessage) {
       const buf = await deps.download(q.audioMessage, 'audio');
-      const opus = await opusFrom(buf, extOf(q.audioMessage.mimetype, 'ogg'), start, seconds, deps);
+      const opus = await opusFrom(buf, extOf(q.audioMessage.mimetype, 'ogg'), soundStart, seconds, deps);
       if (!opus?.length) throw new Error('no sound came out of that audio');
-      const label = `${q.audioMessage.ptt ? 'voice note' : 'audio'}${start ? ` from ${fmtTime(start)}` : ''}`;
+      const label = `${q.audioMessage.ptt ? 'voice note' : 'audio'}${soundStart ? ` from ${fmtTime(soundStart)}` : ''}`;
       saved.set(key, { opus, at: Date.now(), label });
       return reply(sock, msg, `🔊 Sound saved (${label}, up to ${seconds}s). Now reply to a *sticker, image or video* with *${p}asticker*.`);
     }
@@ -156,7 +177,7 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
       if (!useSaved) {
         const audible = q.videoMessage.gifPlayback ? false : await deps.hasAudioStream(buf, ext);
         if (audible !== false) {
-          try { opus = await opusFrom(buf, ext, start, seconds, deps); } catch (e) { if (audible === true) throw e; }
+          try { opus = await opusFrom(buf, ext, soundStart, seconds, deps); } catch (e) { if (audible === true) throw e; }
         }
       }
       if (!opus?.length) opus = savedAudio?.opus;
@@ -164,7 +185,7 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
         return reply(sock, msg, `🔊 That video has no sound. Save one first: reply to a voice note or song with *${p}asticker*, then try again.`);
       }
       const { pack, author } = packInfo();
-      const webp = addWebpExif(await deps.videoToAnimatedWebp(buf, { seconds, start: start || 0, crop }), stickerExif(pack, author));
+      const webp = addWebpExif(await deps.videoToAnimatedWebp(buf, { seconds, start: videoStart || 0, crop }), stickerExif(pack, author));
       await sendSoundSticker(sock, chatId, webp, opus, deps);
       return;
     }

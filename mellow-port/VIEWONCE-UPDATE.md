@@ -69,3 +69,27 @@ decoded with the real Baileys 7.0.0-rc14 protobuf in all four wrapper modes, and
 the text and `viewOnce` flag survived each time. Not tested against a live WhatsApp
 account: whether phones render the sent message, and whether linked devices receive
 the text of view-once messages, still need a live check.
+
+## `.vv` after the WhatsApp update ("❌ Failed to reveal view-once")
+
+`.vv` downloaded the media through the copy of the view-once quoted in your reply.
+Newer WhatsApp builds strip the media key from that quoted copy, and view-once media
+is deleted from WhatsApp's servers once opened, so the download failed. Now:
+
+1. **Saved on arrival.** Every view-once photo, video or voice note that reaches the
+   bot is downloaded immediately into `rf/data/viewonce/` (private). Copies are kept
+   48 h (`VV_CACHE_HOURS`) with a 300 MB cap. Turn it off with `VV_CACHE=0`.
+2. **Revealed in layers.** `.vv` / `.vv me` / NEXUS "open this" try: the saved copy
+   → the quoted copy (if it still has a key) → the original as Mellow's store saved
+   it. A quote stripped of its key, its wrapper or even its view-once flag still works
+   from the saved copy.
+3. **Clear failures.** The reply says whether WhatsApp already deleted it, or whether
+   the bot never got it (e.g. it arrived while the bot was offline). The console logs
+   which layer failed: `[RF-VV] .vv failed (no-key): cache: not saved | quote: no media key | store: …`.
+
+View-once messages that arrived before this update can only be revealed if the
+quote or the store still has a working key. New ones are saved automatically.
+
+Verified: 88/88 tests. Real Baileys check: media encrypted with Baileys, saved the way
+Mellow's store saves messages (JSON, key as base64), then the key was rebuilt and
+the media decrypted correctly.

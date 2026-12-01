@@ -1254,3 +1254,8 @@ Deploy instructions: mellow-port/LAUNCHER-RECOVERY.md. NOT DEPLOYED: replace
 
 - Card: "🎧/🎬 *Downloading…*" on top, title/artist/length block, footer `*© 𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2*`.
 - `.asticker` options: `crop` [left|right|top|bottom|centre|N%], `fit` (default), `1:05` start (now applies to picture AND sound — was sound only), `Ns` length, `saved`. Image targets crop too. Verified with real ffmpeg on coloured landscape/portrait clips. Tests 82/82.
+- `.asticker`: bare time moves picture+sound; `video 0:12` / `sound 1:05` move one (the old behaviour = `sound <time>`).
+
+## 2026-12-01 — .vv broken after a WhatsApp update
+
+- Newer WhatsApp strips the media key from quoted view-once copies (and opened view-once media is deleted server-side), so `.vv` downloads failed. `rf/commands/viewonce.js`: `cacheViewOnceMedia` saves every incoming view-once photo/video/voice on arrival (rf/data/viewonce, 48 h, 300 MB, `VV_CACHE=0` off); `resolveViewOnceMedia` reveals cache → quote → Mellow store original (key revived from JSON/base64); clear failure reasons + `[RF-VV]` logs. Used by `.vv` and NEXUS open_viewonce. Real Baileys encrypt→store-JSON→decrypt verified. Tests 88/88.
