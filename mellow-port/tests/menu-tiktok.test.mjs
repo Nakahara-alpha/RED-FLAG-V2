@@ -19,7 +19,8 @@ async function menuModule() {
 }
 
 const MELLOW = [
-  { name: 'ytv', description: 'Download YouTube videos', usage: '.ytv <url> or reply to a YouTube video link with .ytv', category: 'Downloaders' },
+  { name: 'fb', description: 'Download Facebook videos', usage: '.fb <url> or reply to a Facebook link with .fb', category: 'Downloaders' },
+  { name: 'ytv', description: 'curated now', category: 'Downloaders' },
   { name: 'yta', description: 'Download YouTube audio', usage: '.yta <url>', category: 'Downloaders' },
   { name: 'kick', description: 'Kick a member', category: 'group' },
   { name: 'vv', description: 'curated already', category: 'Media' },          // in SECTIONS
@@ -32,12 +33,13 @@ test('registry commands missing from the curated menu are picked up with their d
   const m = await menuModule();
   const extras = plain(m.registryExtras(MELLOW));
   const names = extras.map(e => e.name);
-  assert.ok(names.includes('ytv') && names.includes('yta') && names.includes('kick'));
+  assert.ok(names.includes('fb') && names.includes('yta') && names.includes('kick'));
+  assert.ok(!names.includes('ytv')); // curated in DOWNLOADS now
   assert.ok(!names.includes('vv'));     // curated entry wins
   assert.ok(!names.includes('todos'));  // already a curated alias
-  const ytv = extras.find(e => e.name === 'ytv');
-  assert.equal(ytv.usage, 'ytv <url> or reply to a YouTube video link with .ytv');
-  assert.equal(ytv.live, true);
+  const fb = extras.find(e => e.name === 'fb');
+  assert.equal(fb.usage, 'fb <url> or reply to a Facebook link with .fb');
+  assert.equal(fb.live, true);
 });
 
 test('menu shows a MORE COMMANDS section grouped by category, respecting hidden commands', async () => {
@@ -45,7 +47,8 @@ test('menu shows a MORE COMMANDS section grouped by category, respecting hidden 
   const extras = m.registryExtras(MELLOW);
   const { text } = m.buildMenuParts(extras);
   assert.match(text, /📦 \*MORE COMMANDS\*/);
-  assert.match(text, /\*Downloaders:\* `\.ytv` · `\.yta`|\*Downloaders:\* `\.yta` · `\.ytv`/);
+  assert.match(text, /\*Downloaders:\* `\.fb` · `\.yta`/);
+  assert.match(text, /`\.ytv` — Search & send a YouTube video/);
   assert.match(text, /\*Group:\* `\.kick`/);
   assert.doesNotMatch(text, /`\.play`/);
   // Curated frame is still there, and the footer stays last.

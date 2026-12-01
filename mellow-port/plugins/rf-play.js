@@ -9,8 +9,9 @@
 // (lib/yt.js ytAudio = yt-dlp, node-id3), exactly what stock .play uses.
 import fs from "fs";
 
-const MAX_DURATION = 10 * 60;
-const BOT_NAME = () => process.env.BOT_NAME || "𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2";
+import { songCaption, pickVideo } from "../rf/lib/media-card.js";
+
+export { songCaption, pickVideo };
 
 const defaultDeps = {
   search: async (q) => (await import("yt-search")).default(q),
@@ -20,30 +21,6 @@ const defaultDeps = {
   readFile: (f) => fs.readFileSync(f),
   removeFile: (f) => { try { fs.unlinkSync(f); } catch {} },
 };
-
-const fmtViews = (n) => {
-  const v = Number(n) || 0;
-  if (v >= 1e9) return `${(v / 1e9).toFixed(1)}B`;
-  if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
-  if (v >= 1e3) return `${(v / 1e3).toFixed(1)}K`;
-  return String(v);
-};
-
-/** The details caption everyone sees. */
-export function songCaption(video) {
-  const lines = [`🎵 *${video.title}*`];
-  if (video.author?.name) lines.push(`👤 ${video.author.name}`);
-  const meta = [video.timestamp && `⏱️ ${video.timestamp}`, video.views && `👁️ ${fmtViews(video.views)} views`, video.ago && `📅 ${video.ago}`].filter(Boolean);
-  if (meta.length) lines.push(meta.join(" · "));
-  if (video.url) lines.push(`🔗 ${video.url}`);
-  lines.push("", "⬇️ Sending the audio…", `*© ${BOT_NAME()}*`);
-  return lines.join("\n");
-}
-
-/** First result that is a real video under 10 minutes. */
-export function pickVideo(results) {
-  return (results?.videos || []).find((v) => v?.url && Number(v.seconds) > 0 && v.seconds <= MAX_DURATION) || null;
-}
 
 export async function handlePlay(sock, msg, args = [], mellow = {}, injected = {}) {
   const deps = { ...defaultDeps, ...injected };

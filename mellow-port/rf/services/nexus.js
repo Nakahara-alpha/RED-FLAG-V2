@@ -339,7 +339,7 @@ function commandHasRepliedMedia(msg, allowed) {
 // The last media command per chat, so a "why is this batch off?" question can
 // never silently re-run and resend the whole thing.
 const recentMediaCommands = new Map();
-const MEDIA_COMMAND_RE = /^(?:p|gif|sticker|s|nsticker|nstick|stickerfull|sfull|nocrop|n|play|toimg|take)\b/i;
+const MEDIA_COMMAND_RE = /^(?:p|gif|sticker|s|nsticker|nstick|stickerfull|sfull|nocrop|n|play|ytv|toimg|take)\b/i;
 export function isDiagnosticQuestion(text) {
   return /\b(?:why|what happened|how come|explain|what'?s (?:wrong|off)|is (?:this|that|it) (?:right|off|wrong)|did you|was that)\b/i.test(String(text || ''));
 }
@@ -869,7 +869,7 @@ const TOOLS = [
   },
   {
     name: 'run_command',
-    description: `Run a real bot command — stickers, music/downloads, games, group tools, everything (e.g. "play Faded", "tagall meeting at 8", "p sticker jjba 20", "gif sticker cat 5"). It returns the command's REAL reply: a refusal/usage/failure means the thing did NOT happen, so fix the target or say what went wrong. The command posts its own output; do NOT add a receipt, a "Done"/"Sent", the command args, or a batch summary afterwards. If it delivered media, the media is the reply — stop; only add a short genuine reaction if it adds something. Bare "sticker"/"toimg"/"take" only work when his CURRENT message is a reply to that media. Keyword pictures/stickers need NO attachment ("20 jjba stickers" → "p sticker jjba 20"; "5 son meme stickers" → "gif sticker son meme 5"); if there's no media to convert, use p/gif sticker instead of bare sticker. The runtime rejects a bare command whose prerequisite is missing without posting anything. For command questions use get_commands, never run "menu" in the chat. If he asks for lyrics: run "lyrics <song>" — never answer lyrics from memory.`,
+    description: `Run a real bot command — stickers, music/downloads, games, group tools, everything (e.g. "play Faded" for a song's audio, "ytv あぶく" for its video, "tagall meeting at 8", "p sticker jjba 20", "gif sticker cat 5"). It returns the command's REAL reply: a refusal/usage/failure means the thing did NOT happen, so fix the target or say what went wrong. The command posts its own output; do NOT add a receipt, a "Done"/"Sent", the command args, or a batch summary afterwards. If it delivered media, the media is the reply — stop; only add a short genuine reaction if it adds something. Bare "sticker"/"toimg"/"take" only work when his CURRENT message is a reply to that media. Keyword pictures/stickers need NO attachment ("20 jjba stickers" → "p sticker jjba 20"; "5 son meme stickers" → "gif sticker son meme 5"); if there's no media to convert, use p/gif sticker instead of bare sticker. The runtime rejects a bare command whose prerequisite is missing without posting anything. For command questions use get_commands, never run "menu" in the chat. If he asks for lyrics: run "lyrics <song>" — never answer lyrics from memory.`,
     parameters: S({ text: str('the command line WITHOUT the prefix, e.g. "play Faded", "sticker", "tagall meeting at 8"') }, ['text']),
     run: async ({ text }, ctx) => {
       if (!text?.trim()) return { error: 'give me the command to run' };
@@ -1394,7 +1394,8 @@ const KEY_COMMAND_HINTS = new Map([
   ['antivo', 'antivo on/off — auto-save every view-once (text + media) from this chat into your DM; antivo global on/off for all chats; antivo mode text|all'],
   ['antidelete', 'antidelete me/on/off/<number> — deleted messages forwarded to your DM'],
   ['lyrics', "lyrics — fetch a song's REAL full lyrics (lyrics <song or artist — song>)"],
-  ['play', 'play — search + download a song (play <name or link>)'],
+  ['play', 'play — a song as AUDIO by name or link (play <name or link>); sends a details card + the audio'],
+  ['ytv', 'ytv — a YouTube VIDEO by NAME or link ("ytv あぶく", "ytv burna boy last last official video"): searches YouTube, sends a details card + the video. Use this for ANY "video of a song / music video / send me the video" ask — never play (audio only) for a video ask'],
   ['sticker', 'sticker — make a sticker from the REPLIED image/video (needs one attached — for keyword stickers use "p sticker <keyword> <count>")'],
   ['nsticker', 'nsticker / "n sticker" — make a NO-CROP sticker from the REPLIED image/video/sticker: keeps the whole frame and pads the 512x512 canvas instead of cutting it'],
   ['p', 'p — Pinterest by keyword, NO attachment needed: "p jjba" sends pictures, "p sticker jjba 20" makes 20 jjba STICKERS; add "from 51" to start at result #51'],

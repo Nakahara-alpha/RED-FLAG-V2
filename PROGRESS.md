@@ -1236,3 +1236,7 @@ Deploy instructions: mellow-port/LAUNCHER-RECOVERY.md. NOT DEPLOYED: replace
 ## 2026-12-01 — .play details visible to everyone
 
 - Stock `.play` announced songs via `externalAdReply`, which recipients' WhatsApp hides (only the sender saw it). `plugins/rf-play.js` overrides it: cover-art photo + caption, then the ID3-tagged audio via Mellow's `lib/yt.js`. Stock `.repo` has the same card (untouched). Tests 58/58.
+
+## 2026-12-01 — .ytv by name
+
+- `plugins/rf-ytv.js` overrides stock `.ytv`: accepts a name (yt-search, ≤20 min) or any YouTube link; details card + video via Mellow `lib/yt.js` + `toVideo`; >64 MB as document. NEXUS hint routes video asks to `ytv`. Card code shared in `rf/lib/media-card.js`. Tests 63/63.
