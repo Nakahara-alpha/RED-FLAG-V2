@@ -1232,3 +1232,7 @@ Deploy instructions: mellow-port/LAUNCHER-RECOVERY.md. NOT DEPLOYED: replace
 ## 2026-12-01 — TikTok: follow Mellow upstream's fix
 
 - Upstream fixed TikTok with gallery-dl (`.tiktok`, 4 Nov) and a yt-dlp `.tiktok2` (14 Nov); our October `rf-tiktok.js` override hid both. Chain is now gallery-dl → yt-dlp → TikWM (2×15s) → ruhend. Tests 54/54.
+
+## 2026-12-01 — .play details visible to everyone
+
+- Stock `.play` announced songs via `externalAdReply`, which recipients' WhatsApp hides (only the sender saw it). `plugins/rf-play.js` overrides it: cover-art photo + caption, then the ID3-tagged audio via Mellow's `lib/yt.js`. Stock `.repo` has the same card (untouched). Tests 58/58.
