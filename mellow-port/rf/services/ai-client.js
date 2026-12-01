@@ -475,7 +475,9 @@ export async function transcribeAudio(buffer, mimeType = 'audio/ogg') {
   const key = groqKey();
   if (!key) throw new Error('🎙️ Transcription needs GROQ_API_KEY in config.env (free at console.groq.com).');
   const form = new FormData();
-  form.append('file', new Blob([buffer], { type: mimeType }), 'audio.ogg');
+  const mime = String(mimeType).split(';')[0].trim().toLowerCase();
+  const extensions = { 'audio/ogg': 'ogg', 'audio/opus': 'ogg', 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/webm': 'webm', 'audio/flac': 'flac' };
+  form.append('file', new Blob([buffer], { type: mime }), `audio.${extensions[mime] || 'ogg'}`);
   form.append('model', GROQ_WHISPER_MODEL);
   const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
     method: 'POST',
@@ -484,9 +486,15 @@ export async function transcribeAudio(buffer, mimeType = 'audio/ogg') {
     signal: AbortSignal.timeout(Math.max(AI_TIMEOUT_MS, 60000)),
   });
   if (!res.ok) {
-    console.error('[RF] transcribe failed:', res.status, (await res.text()).slice(0, 200));
-    throw new Error('🎙️ Transcription failed — the audio may be too long or the service is busy.');
+    console.error('[RF] transcribe failed: HTTP', res.status);
+    const message = res.status === 401 || res.status === 403
+      ? '🎙️ Groq rejected the API key. Check GROQ_API_KEY and restart the bot.'
+      : res.status === 429 ? '🎙️ The transcription limit was reached. Try again later.'
+        : '🎙️ Transcription failed — the audio format may be unsupported or the service is busy.';
+    const error = new Error(message);
+    error.transcriptionMessage = message;
+    throw error;
   }
   const j = await res.json();
-  return (j.text || '').trim();
+  return typeof j.text === 'string' ? j.text.trim() : '';
 }

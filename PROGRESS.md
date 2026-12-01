@@ -1174,3 +1174,32 @@ the lyrics command sent TWO messages, antidelete still dead).**
   `[RF] handler hotfix 10.25 active` and watchdog lines. No relink needed.
   Rebuilt: 245,317 B, 52 entries, 0 backslashes, SHA256
   `F938FF61AAADFBD2F8CCE1864CE53BC7143C346921340F09F1D012FDF17B455A`.
+
+## 2026-11-05 — OptikLink existing-directory clone crash
+
+User log: launcher chose git clone because mellow-md/package.json was missing,
+but mellow-md already contained files, so Git exited 128 before startup.
+
+Changed mellow-port/container-index.js to recover via a unique temporary checkout
+and copy only missing base files. Existing config, auth, database, plugins and
+custom handlers stay in place; usable local Git history supplies the installed
+revision, otherwise recovery uses upstream. Fresh and existing installations now
+share the patch/branding/PM2 startup sequence. Clone/install errors exit clearly.
+
+Validation: seven regression tests passed, including existing-file preservation,
+fresh boot, existing complete install, local-history recovery, clone failure,
+incomplete recovery and dependency failure; launcher syntax check passed.
+Git/network/install/PM2 were mocked; no server connection or WhatsApp sends.
+Updated the powerpack launcher and deploy note; every other zip entry unchanged.
+Deploy instructions: mellow-port/LAUNCHER-RECOVERY.md. NOT DEPLOYED: replace
+/home/container/index.js with mellow-port/container-index.js and start the server.
+
+
+## 2026-11-05 — command silence diagnosis and VN transcription
+
+- User confirmed OptikLink stays online while commands stop responding; no live disconnect log yet.
+- Replaced the inert Baileys 7 readyState monitor with isOpen-compatible socket health checks, two-failure query recovery, sustained event-buffer recovery, lifecycle/status logs, and cancellation for stale sockets. Preserves saved auth; quiet healthy chats never trigger recovery.
+- Hooks attach before greeting delivery. Handler now dispatches every batch item, unwraps command text, avoids reaction/media-cache blocking, and deduplicates after permission checks.
+- Added reply-to-audio .transcribe / .vn using existing Groq Whisper helper, MIME-aware filenames, 20 MiB guards, download deadline, readable provider errors, and transcript chunking. Added menu entry.
+- Added SERVER-UPDATE.md and refreshed nexus-powerpack.zip with matching sources and deployment notes; user DB/config/auth excluded and untouched.
+- Regression checks cover launcher recovery, socket lifecycle, handler dispatch, transcription, and patch idempotence. Also verified patch anchors against current public Mellow upstream. Tests use mocked external services and temporary fixtures; no live deployment, pairing, or transcription performed.

@@ -75,6 +75,7 @@ const SECTIONS = [
     ['pq', 'pq <course> [year] · pq setdir <path>', 'Send past-question PDFs', 'pq csc201 2023'],
   ]],
   ['🤖', 'AI', [
+    ['transcribe', 'transcribe (reply to voice note)', 'Voice note → text', 'reply → transcribe', ['vn']],
     ['ai', 'ai <prompt>', 'Ask the AI anything', 'ai explain OSI layers briefly', ['ask', 'gpt']],
     ['aimodel', 'aimodel [status|list|provider ...] · aimodel sonnet|haiku|opus', 'Owner-only: switch AI provider and Claude model', 'aimodel use claude sonnet', ['model', 'setmodel', 'aiprovider', 'provider']],
     ['backfill', 'backfill <count> · status', 'Pull older WhatsApp messages into the cache (DMs only)', 'backfill 100', ['history']],

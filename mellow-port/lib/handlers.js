@@ -1,7 +1,7 @@
 import { commandHandler } from "./command.js";
 import { isSudo } from "../lib/sudo.js";
 import { sudoBlocked } from "../rf/lib/sudo-guard.js";
-import { isOwnerMsg } from "../rf/lib/helpers.js";
+import { isOwnerMsg, unwrapMessage, getText } from "../rf/lib/helpers.js";
 import config from "../config.js";
 import { clearReact, reactToMessage } from "./index.js";
 import { isEnabled } from "./perm.js";
@@ -15,7 +15,7 @@ import p from "../package.json" with { type: "json" };
 import { handleLinkDetection } from "../plugins/antilink.js";
 import { handleStatusUpdates } from "../plugins/autostatus.js";
 
-console.log("[RF] handler hotfix 10.25 active");
+console.log("[RF] handler reliability fix 11.05 active");
 
 // Command-path diagnostics are useful when debugging delivery/permissions, but
 // they turn every ignored group command into console noise. Set RF_DIAG=1 in
@@ -39,26 +39,39 @@ const isRecentAppend = (msg) => {
   const raw = Number(msg?.messageTimestamp?.low ?? msg?.messageTimestamp ?? 0);
   if (!raw) return false;
   const tsMs = raw > 1e12 ? raw : raw * 1000;
-  return Date.now() - tsMs < 120000;
+  const age = Date.now() - tsMs;
+  return age >= -30000 && age < 120000;
 };
 
-const handleMessage = async (sock, message) => {
-  const { messages, type } = message;
-  const msg = messages[0];
+const handleMessage = async (sock, event) => {
+  // Start every item independently: a slow plugin/media save must not hide the
+  // rest of the batch. Isolate failures so later commands still execute.
+  await Promise.all((event?.messages || []).map(msg =>
+    handleSingleMessage(sock, msg, event.type).catch(error => {
+      console.error('[RF] message dispatch failed:', error?.name || 'Error');
+    })
+  ));
+};
+
+const handleSingleMessage = async (sock, msg, type) => {
   if (RF_DIAG) {
     console.log(`[RF-DIAG] upsert type=${type} chat=${msg?.key?.remoteJid || "-"} fromMe=${msg?.key?.fromMe ?? "-"}`);
   }
-  if (!msg || !msg.message) return;
+  if (!msg?.message || !msg.key?.id || !msg.key?.remoteJid) return;
+  let content = msg.message;
+  for (let i = 0; i < 8; i++) {
+    const next = unwrapMessage(content);
+    if (next === content) break;
+    content = next;
+  }
+  // Preserve the original proto for storage, quoting and media plugins.
+  void Promise.resolve().then(() => store.saveMessage(msg)).catch(error => {
+    console.error('[RF] message cache failed:', error?.name || 'Error');
+  });
 
   const msgID = msg.key.id;
   const fromMe = msg.key.fromMe;
-  const appendText = (
-    msg.message?.conversation ||
-    msg.message?.extendedTextMessage?.text ||
-    msg.message?.imageMessage?.caption ||
-    msg.message?.videoMessage?.caption ||
-    ""
-  ).trim();
+  const appendText = getText(content).trim();
   const appendPrefixes = process.env.PREFIX
     ? String(process.env.PREFIX).split(",").map((p) => p.trim()).filter(Boolean)
     : config.prefix;
@@ -68,17 +81,7 @@ const handleMessage = async (sock, message) => {
     isRecentAppend(msg) &&
     appendPrefixes.some((p) => appendText.startsWith(p));
 
-  if (type !== "notify" && !appendCommand) {
-    await store.saveMessage(msg).catch((err) => {
-      console.log("Error in saving message:", err);
-    });
-    return;
-  }
-  try {
-    await store.saveMessage(msg);
-  } catch (error) {
-    console.error("Error in saving message:", error);
-  }
+  if (type !== "notify" && !appendCommand) return;
 
   const chatID = msg.key.remoteJid;
   const senderID = msg.key.participant || msg.key.remoteJid;
@@ -91,7 +94,7 @@ const handleMessage = async (sock, message) => {
     ? `${String(rawBotId).split(":")[0].split("@")[0]}${String(rawBotId).includes("@lid") ? "@lid" : "@s.whatsapp.net"}`
     : chatID;
   const pushname = msg.pushName || "";
-  const ctxInfo = msg.message?.extendedTextMessage?.contextInfo;
+  const ctxInfo = Object.values(content).find(node => node?.contextInfo)?.contextInfo;
   const quotedMessage = ctxInfo?.quotedMessage;
   const quotedMessageText =
     quotedMessage?.conversation ||
@@ -100,12 +103,7 @@ const handleMessage = async (sock, message) => {
     quotedMessage?.videoMessage?.caption ||
     "";
   const chatIDisGroup = chatID.endsWith("@g.us");
-  const text =
-    msg.message?.conversation ||
-    msg.message?.extendedTextMessage?.text ||
-    msg.message?.imageMessage?.caption ||
-    msg.message?.videoMessage?.caption ||
-    "";
+  const text = getText(content);
   const messageText = text.trim();
 
   if (chatIDisGroup) {
@@ -116,7 +114,7 @@ const handleMessage = async (sock, message) => {
     }
   }
 
-  if (msg.message.protocolMessage?.type === 0) {
+  if (content.protocolMessage?.type === 0) {
     if (fromMe) return;
     await handleMessageRevocation(sock, msg, botID);
     return;
@@ -125,7 +123,7 @@ const handleMessage = async (sock, message) => {
     if (fromMe) return;
     await handleStatusUpdates(sock, msg);
   }
-  const prefix = process.env.PREFIX ? process.env.PREFIX.split(",") : config.prefix;
+  const prefix = process.env.PREFIX ? process.env.PREFIX.split(",").map(p => p.trim()).filter(Boolean) : config.prefix;
   const usedPrefix = prefix.find((p) => messageText.startsWith(p));
 
   if (!messageText) {
@@ -147,16 +145,6 @@ const handleMessage = async (sock, message) => {
   if (usedPrefix) {
     const args = messageText.slice(usedPrefix.length).trim().split(/\s+/);
     const commandName = args.shift().toLowerCase();
-    if (msgID && processedCommandIds.has(msgID)) {
-      if (RF_DIAG) console.log(`[RF] duplicate command ${commandName} ignored (${msgID})`);
-      return;
-    }
-    if (msgID) {
-      processedCommandIds.add(msgID);
-      if (processedCommandIds.size > 1000) {
-        processedCommandIds.delete(processedCommandIds.values().next().value);
-      }
-    }
     const plugin = commandHandler.getCommand(commandName);
     if (RF_DIAG) console.log(`[RF] command ${usedPrefix}${commandName} from ${senderID}${fromMe ? " (fromMe)" : ""}${appendCommand ? " (append)" : ""}`);
     if (!plugin) {
@@ -201,7 +189,15 @@ const handleMessage = async (sock, message) => {
       if (RF_DIAG) console.log(`[RF] ignored ${commandName}: sender is not owner/sudo and public is off`);
       return;
     }
-    await reactToMessage(sock, msg, reactEmoji);
+    const dedupeKey = `${chatID}:${msgID}`;
+    // Claim only after asynchronous permission checks; concurrent replay events
+    // then execute once, while failed/ignored preflight checks remain retryable.
+    if (processedCommandIds.has(dedupeKey)) return;
+    processedCommandIds.add(dedupeKey);
+    if (processedCommandIds.size > 1000) {
+      processedCommandIds.delete(processedCommandIds.values().next().value);
+    }
+    const reaction = Promise.resolve().then(() => reactToMessage(sock, msg, reactEmoji)).catch(() => {});
     try {
       await command.execute(sock, msg, args, mellow);
     } catch (error) {
@@ -226,7 +222,7 @@ const handleMessage = async (sock, message) => {
         });
       }
     } finally {
-      await clearReact(sock, msg);
+      void reaction.then(() => clearReact(sock, msg)).catch(() => {});
     }
   }
 };

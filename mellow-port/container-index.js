@@ -1,5 +1,5 @@
-import {execSync, spawn} from "child_process";
-import {existsSync, mkdir, readdirSync, writeFileSync} from "fs";
+import {execFileSync, execSync, spawn} from "child_process";
+import {cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync} from "fs";
 import os from "os";
 import path from "path";
 const SESSION_ID = '870f5232ee5e8e07a48c1561a202ec3b';
@@ -92,7 +92,7 @@ const installDependencies = () => {
     });
     console.log("Dependencies installed successfully");
   } catch (err) {
-    console.error(`Error installing dependencies: ${err.message}`);
+    throw new Error(`Dependency installation failed: ${err.message}`);
   }
 };
 
@@ -117,40 +117,67 @@ const cleanupDisk = () => {
     }
   } catch {}
 };
-const cloneRepo = () => {
-  return new Promise((resolve, reject) => {
-    const cloneResult = spawn("git", ["clone", "https://github.com/DemmyJay-99/Mellow-MD.git", "mellow-md"], {
-      stdio: "inherit",
+// Repair an overlay-only or interrupted installation without replacing any
+// existing file (including config, auth, database and customized handlers).
+const copyMissing = (source, destination) => {
+  const existing = lstatSync(destination, {throwIfNoEntry: false});
+  if (!existing) {
+    cpSync(source, destination, {recursive: true, force: false, errorOnExist: true});
+    return;
+  }
+  if (!existing.isDirectory() || existing.isSymbolicLink()) return;
+  if (!lstatSync(source).isDirectory()) return;
+  for (const entry of readdirSync(source)) {
+    // Never merge two Git databases. An existing checkout keeps its metadata.
+    if (entry === ".git" && lstatSync(path.join(destination, entry), {throwIfNoEntry: false})) continue;
+    copyMissing(path.join(source, entry), path.join(destination, entry));
+  }
+};
+
+const cloneRepo = async () => {
+  const destination = path.resolve("mellow-md");
+  const existing = lstatSync(destination, {throwIfNoEntry: false});
+  if (existing && (!existing.isDirectory() || existing.isSymbolicLink())) {
+    throw new Error("mellow-md must be a regular directory; existing path was left untouched.");
+  }
+  let source = "https://github.com/DemmyJay-99/Mellow-MD.git";
+  if (existsSync(path.join(destination, ".git"))) {
+    // Recover the installed revision when its Git history is still available.
+    try {
+      execFileSync("git", ["-C", destination, "rev-parse", "--verify", "HEAD"], {stdio: "pipe"});
+      source = destination;
+    } catch { /* incomplete Git metadata: recover missing files from upstream */ }
+  }
+  const staging = mkdtempSync(path.resolve(".mellow-bootstrap-"));
+  console.log(existing ? "[RF] Restoring missing Mellow files; existing files will be kept." : "[RF] Installing Mellow.");
+  try {
+    await new Promise((resolve, reject) => {
+      const cloneResult = spawn("git", ["clone", "--no-hardlinks", source, staging], {stdio: "inherit"});
+      cloneResult.on("close", (code) => code === 0 ? resolve() : reject(new Error(`Git clone failed with code ${code}; existing mellow-md files were kept.`)));
+      cloneResult.on("error", reject);
     });
-
-    cloneResult.on("close", (code) => {
-      if (code !== 0) {
-        reject(new Error(`Git clone failed with code ${code}`));
-        return;
-      }
-
-      const configPath = path.join("mellow-md", "config.env");
-      try {
-        writeFileSync(configPath, `SESSION_ID=${SESSION_ID}\nPLATFORM = 'VPS'`);
-      } catch (err) {
-        reject(new Error(`Error writing to config file: ${err.message}`));
-        return;
-      }
-
-      console.log("Repository cloned successfully");
-      installDependencies();
-      resolve();
-    });
-
-    cloneResult.on("error", reject);
-  });
+    if (!existsSync(path.join(staging, "package.json")) || !existsSync(path.join(staging, "index.js"))) {
+      throw new Error("Recovered checkout is missing package.json or index.js; existing files were left untouched.");
+    }
+    mkdirSync(destination, {recursive: true});
+    const configPath = path.join(destination, "config.env");
+    if (!existsSync(configPath)) {
+      writeFileSync(configPath, `SESSION_ID=${SESSION_ID}\nPLATFORM = 'VPS'`, {flag: "wx"});
+    }
+    copyMissing(staging, destination);
+    console.log("[RF] Mellow base files ready.");
+  } finally {
+    // Only delete the unique temporary checkout created by this invocation.
+    if (path.dirname(staging) === process.cwd() && path.basename(staging).startsWith(".mellow-bootstrap-")) {
+      try { rmSync(staging, {recursive: true, force: true}); }
+      catch (err) { console.warn(`[RF] Could not remove temporary checkout: ${err.message}`); }
+    }
+  }
 };
 
 const checkDependencies = () => {
   if (!existsSync(path.resolve("mellow-md/package.json"))) {
-    console.error("Package.json not found");
-    console.log("Exiting...");
-    process.exit(1);
+    throw new Error("mellow-md/package.json is still missing after recovery.");
   }
 
   // RED FLAG: `yarn check --verify-tree` always failed here — the install runs
@@ -174,23 +201,17 @@ const checkDependencies = () => {
 const mellowPath = "./mellow-md";
 const packageJsonPath = path.join(mellowPath, "package.json");
 
-const mellowPathExists = existsSync(mellowPath);
-const packageJsonPathExists = existsSync(packageJsonPath);
-
-
-(async ()=> {
-  if (!mellowPathExists || !packageJsonPathExists) {
-    await cloneRepo()
-    checkDependencies()
-    cleanupDisk()
-    applyBranding();
-  } else {
-    cleanupDisk();        // free space BEFORE any verify/install can run
-    checkDependencies();
-    cleanupDisk();        // clear whatever the install just added to the caches
-    applyRf();
-    applyBranding();      // after the core patch, before PM2 loads the files
-    startPm2();
+await (async ()=> {
+  cleanupDisk();          // free space BEFORE recovery or dependency installation
+  if (!existsSync(packageJsonPath) || !existsSync(path.join(mellowPath, "index.js"))) {
+    await cloneRepo();
   }
-
-})()
+  checkDependencies();
+  cleanupDisk();
+  applyRf();
+  applyBranding();
+  startPm2();
+})().catch((err) => {
+  console.error(`[RF] Startup failed: ${err.message}`);
+  process.exitCode = 1;
+});

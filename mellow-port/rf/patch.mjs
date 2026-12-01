@@ -24,7 +24,6 @@ export const ROOT = path.resolve(__dirname, "..");
 export const CORE_FILES = ["index.js"];
 
 const HOOKS_BLOCK = [
-  ``,
   `        // RF-PATCH:hooks START`,
   `        try {`,
   `          const { attachRf } = await import("./rf/services/rfhooks.js");`,
@@ -33,12 +32,8 @@ const HOOKS_BLOCK = [
   `        // RF-PATCH:hooks END`,
 ].join("\n");
 
-// Baileys 7 has a known silent-death mode: the websocket stays open, sends
-// keep working, but messages.upsert stops firing (WhiskeySockets/Baileys#2491).
-// These options remove two of the common triggers: an undefined query timeout
-// can leave key transactions hanging, and a 45s keepalive is longer than
-// WhatsApp expects. The runtime watchdog in rf/services/rfhooks.js is the
-// recovery half: it probes the receive path and forces a clean process restart.
+// Bound socket queries and keep the connection active. Runtime recovery and
+// connection diagnostics live in rf/services/socket-health.js.
 const SOCKET_HEALTH_BLOCK = [
   `    // RF-PATCH:socket-health START`,
   `    defaultQueryTimeoutMs: 60000,`,
@@ -57,7 +52,7 @@ const WAKE_BLOCK = [
   `      if (plugin) {`,
   `        const rest = messageText.trim().slice(parts[0].length).trim();`,
   `        const nxArgs = rest ? rest.split(/\\s+/) : [];`,
-  `        try { await reactToMessage(sock, msg, "⚡"); } catch {}`,
+  `        void Promise.resolve().then(() => reactToMessage(sock, msg, "⚡")).catch(() => {});`,
   `        try { await plugin.command.execute(sock, msg, nxArgs, mellow); }`,
   `        catch (e) { console.error("[RF-PATCH] nexus wake failed:", e); }`,
   `        return;`,
@@ -65,11 +60,10 @@ const WAKE_BLOCK = [
   `    }`,
   `  }`,
   `  // RF-PATCH:nexus-wake END`,
-  ``,
 ].join("\n");
 
 const PATCHES = [
-  { marker: "RF-PATCH:hooks", file: "index.js", anchor: `print("connection", "Connected to whatsapp");`, where: "after", block: HOOKS_BLOCK },
+  { marker: "RF-PATCH:hooks", file: "index.js", anchor: `if (connection === "open") {`, where: "after", block: HOOKS_BLOCK },
   { marker: "RF-PATCH:socket-health", file: "index.js", anchor: `    markOnlineOnConnect: process.env.ALWAYS_ONLINE === "true" || false,`, where: "after", block: SOCKET_HEALTH_BLOCK },
   { marker: "RF-PATCH:nexus-wake", file: "lib/handlers.js", anchor: `  if (usedPrefix) {`, where: "before", block: WAKE_BLOCK },
 ];

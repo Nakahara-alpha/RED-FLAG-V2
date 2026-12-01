@@ -3,12 +3,13 @@
 // so this runs every time Mellow connects — including after a reconnect, which
 // creates a fresh socket.
 import { setSock, startScheduler } from "./scheduler.js";
-import { getText, contentTypeOf, senderPhoneJid, resolvePhoneJid, jidNum, wat } from "../lib/helpers.js";
+import { getText, contentTypeOf, senderPhoneJid, resolvePhoneJid, wat } from "../lib/helpers.js";
 import { cacheMsg, bumpStat } from "../db/queries.js";
 import { attachHistorySync } from "./history.js";
 import { syncSavedContacts } from "../lib/contact-sync.js";
 import { checkAntiword } from "./antiword.js";
 import { brandContent } from "../branding.mjs";
+import { startSocketHealth } from "./socket-health.js";
 
 export async function attachRf(sock) {
   console.log(`[RF] bot account: ${sock?.user?.id || "?"} (lid: ${sock?.user?.lid || "none"})`);
@@ -38,47 +39,7 @@ export async function attachRf(sock) {
   if (sock.__rfWired) return;
   sock.__rfWired = true;
 
-  // Baileys 7 can go "deaf": the socket stays open, sends work, but no
-  // messages.upsert events arrive and connection.update never fires close
-  // (WhiskeySockets/Baileys#2491). A quiet chat is normal, so a silence timer
-  // alone would restart healthy bots. Probe the receive path with onWhatsApp;
-  // only exit when the socket has been silent AND the probe fails. PM2 then
-  // starts a genuinely fresh process, which is the only reliable recovery.
-  sock.__rfLastInbound = Date.now();
-  const ownNumber = jidNum(sock?.user?.id);
-  if (ownNumber && typeof sock.onWhatsApp === "function" && !sock.__rfWatchdog) {
-    sock.__rfWatchdog = setInterval(async () => {
-      try {
-        if (sock.__rfWatchdogStopping) return;
-        if (!sock?.ws || Number(sock.ws.readyState) !== 1) return;
-        if (Date.now() - (sock.__rfLastInbound || 0) < 2 * 60 * 1000) return;
-        await Promise.race([
-          sock.onWhatsApp(ownNumber),
-          new Promise((_, reject) => setTimeout(() => reject(new Error("probe timeout")), 20000)),
-        ]);
-        sock.__rfLastInbound = Date.now();
-      } catch (e) {
-        // A message can arrive while the probe is in flight; don't kill a
-        // socket that just proved it is receiving.
-        if (Date.now() - (sock.__rfLastInbound || 0) < 30000) return;
-        sock.__rfWatchdogStopping = true;
-        clearInterval(sock.__rfWatchdog);
-        console.error(`[RF] deaf session detected (${e.message}) — exiting for a clean PM2 restart`);
-        try { sock.end?.(new Error("deaf-session")); } catch {}
-        setTimeout(() => process.exit(1), 500);
-      }
-    }, 45000);
-    sock.__rfWatchdog.unref?.();
-    console.log("[RF] deaf-session watchdog armed");
-  }
-
-  sock.ev.on("connection.update", ({ connection }) => {
-    if (connection === "close") {
-      sock.__rfWatchdogStopping = true;
-      if (sock.__rfWatchdog) clearInterval(sock.__rfWatchdog);
-      sock.__rfWatchdog = null;
-    }
-  });
+  startSocketHealth(sock);
 
   // Live message cache → powers NEXUS's "recent messages in this chat" context,
   // .export, and the backfill seed. We store the sender's PHONE jid, not the raw
@@ -87,21 +48,17 @@ export async function attachRf(sock) {
   // prefers the paired @s.whatsapp.net; resolvePhoneJid is the async LID→PN
   // fallback via Baileys' mapping.
   sock.ev.on("messages.upsert", async (ev) => {
-    sock.__rfLastInbound = Date.now();
     for (const m of ev?.messages || []) {
       try {
         if (!m?.key?.id || !m.key.remoteJid || m.key.remoteJid === "status@broadcast") continue;
         const text = getText(m.message);
         if (!text) continue;
-        // Socket-level proof that a command reached the bot. This is logged
-        // BEFORE Mellow's handler, so "no [RF-IN]" means WhatsApp never
-        // delivered the message to this process; "[RF-IN] but no [RF] command"
-        // means Mellow's handler crashed/gated it.
+        // RF-IN confirms an upsert reached this process; arguments are never logged.
         const prefixes = process.env.PREFIX
           ? String(process.env.PREFIX).split(",").map(p => p.trim()).filter(Boolean)
           : [".", "!"];
         if (process.env.RF_DIAG === "1" && (prefixes.some(p => text.startsWith(p)) || /^nexus\b/i.test(text.trim()))) {
-          console.log(`[RF-IN] ${ev.type || "-"} chat=${m.key.remoteJid} fromMe=${!!m.key.fromMe} sender=${m.key.participant || m.key.remoteJid} text=${JSON.stringify(text.slice(0, 100))}`);
+          console.log(`[RF-IN] ${ev.type || "-"} chat=${m.key.remoteJid} fromMe=${!!m.key.fromMe} sender=${m.key.participant || m.key.remoteJid} command=${JSON.stringify(text.trim().split(/\s+/)[0].slice(0, 32))}`);
         }
         let sender = senderPhoneJid(m, sock);
         if (sender && sender.endsWith("@lid")) sender = await resolvePhoneJid(sock, sender);
