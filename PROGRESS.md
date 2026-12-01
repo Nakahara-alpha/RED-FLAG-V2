@@ -1228,3 +1228,7 @@ Deploy instructions: mellow-port/LAUNCHER-RECOVERY.md. NOT DEPLOYED: replace
 - Extras over upstream: saved sound per person (1h), image/silent-video targets, `asticker 1:05` start offset, `saved`/`status`/`clear`, songs re-encoded to 15s opus, 30 MB input cap, EXIF pack meta without node-webpmux.
 - Verified: real Baileys encode at the right wire fields; real ffmpeg output (opus 15s, animated WebP 776 KB read back by libwebp). Tests 54/54. Not live-sent. Deploy: `mellow-port/ASTICKER-UPDATE.md`.
 - Upstream Mellow also added transcribe/pin/unpin/gif/prefix plugins that overlap ours — reconcile before any upstream update.
+
+## 2026-12-01 — TikTok: follow Mellow upstream's fix
+
+- Upstream fixed TikTok with gallery-dl (`.tiktok`, 4 Nov) and a yt-dlp `.tiktok2` (14 Nov); our October `rf-tiktok.js` override hid both. Chain is now gallery-dl → yt-dlp → TikWM (2×15s) → ruhend. Tests 54/54.

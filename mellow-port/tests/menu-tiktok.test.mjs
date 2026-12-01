@@ -85,12 +85,12 @@ test('TikTok links are found with or without a scheme; other hosts are ignored',
   assert.equal(mod.absoluteTikwm('https://x/y.mp4'), 'https://x/y.mp4');
 });
 
-test('when TikWM fails, the yt-dlp downloader (same as .ytv) delivers the video', async () => {
+test('when gallery-dl fails, the yt-dlp downloader (same as .ytv/.tiktok2) delivers the video', async () => {
   const h = await tiktokModule();
   const ok = await h.mod.downloadTikTok(h.sock, 'chat', { key: {} }, 'https://vm.tiktok.com/x/', {
     tikwmLookup: async () => { throw new Error('Free Api Limit'); },
     ytDlpVideo: async () => Buffer.from('mp4-bytes'),
-    galleryFiles: async () => { throw new Error('should not run'); },
+    galleryFiles: async () => { throw new Error('gallery-dl exited with code 1'); },
   });
   assert.equal(ok, true);
   assert.equal(h.sent.length, 1);
@@ -101,6 +101,8 @@ test('when TikWM fails, the yt-dlp downloader (same as .ytv) delivers the video'
 test('TikWM slideshow images (relative paths) are sent before its audio-only play link', async () => {
   const h = await tiktokModule();
   const ok = await h.mod.downloadTikTok(h.sock, 'chat', { key: {} }, 'https://vm.tiktok.com/x/', {
+    galleryFiles: async () => { throw new Error('down'); },
+    ytDlpVideo: async () => { throw new Error('down'); },
     tikwmLookup: async () => ({ title: 'my post', images: ['/img/1.jpg', { url: 'https://cdn/2.jpg' }], play: '/music.mp3' }),
   });
   assert.equal(ok, true);
@@ -112,8 +114,8 @@ test('TikWM slideshow images (relative paths) are sent before its audio-only pla
 test('gallery-dl covers posts the others miss, and total failure is logged with every reason', async () => {
   const g = await tiktokModule();
   const ok = await g.mod.downloadTikTok(g.sock, 'chat', { key: {} }, 'https://vm.tiktok.com/x/', {
-    tikwmLookup: async () => { throw new Error('busy'); },
-    ytDlpVideo: async () => { throw new Error('Unsupported URL'); },
+    tikwmLookup: async () => { throw new Error('must not be reached'); },
+    ytDlpVideo: async () => { throw new Error('must not be reached'); },
     galleryFiles: async () => [{ kind: 'image', buffer: Buffer.from('a') }, { kind: 'image', buffer: Buffer.from('b') }],
   });
   assert.equal(ok, true);
@@ -128,5 +130,5 @@ test('gallery-dl covers posts the others miss, and total failure is logged with 
   });
   assert.equal(failed, false);
   assert.equal(f.sent.length, 0);
-  assert.match(f.logs.join('\n'), /tikwm: busy \| yt-dlp: Unsupported URL \| gallery-dl: gallery-dl was not installed \| ruhend: no video/);
+  assert.match(f.logs.join('\n'), /gallery-dl: gallery-dl was not installed \| yt-dlp: Unsupported URL \| tikwm: busy \| ruhend: no video/);
 });

@@ -19,17 +19,19 @@
   needs Node 22+, so it isn't used.
 
 ## TikTok
-`.tiktok` (our override) used only TikWM, then ruhend. It now tries, in order:
-1. TikWM: images first for photo slideshows (their `play` link is the music),
-   and site-relative media paths are fixed.
-2. **yt-dlp through Mellow's `lib/yt.js`**, the same downloader `.ytv` uses on this host.
-3. Mellow's gallery-dl (videos and photo posts).
+Our `.tiktok` override (October) replaced Mellow's stock `.tiktok`, so the server
+never ran Mellow's later fixes: gallery-dl for `.tiktok` (4 Nov) and the yt-dlp
+based `.tiktok2` (14 Nov). The override now uses the same tools, in Mellow's order:
+1. gallery-dl via Mellow's `lib/gallery-dl.js` (videos and photo posts).
+2. yt-dlp via Mellow's `lib/yt.js`, the same thing `.tiktok2` and `.ytv` use.
+3. TikWM (2 tries, 15s each; images first for slideshows, relative paths fixed).
 4. ruhend-scraper.
 
-Scheme-less links (`vm.tiktok.com/…`) are accepted. If every downloader fails,
-the console logs one line with each reason:
-`[RF] tiktok failed for <url> — tikwm: … | yt-dlp: … | gallery-dl: … | ruhend: …`
-Send that line if it still fails.
+If gallery-dl isn't installed on the server (older Mellow), step 1 fails instantly
+and yt-dlp takes over. Scheme-less links (`vm.tiktok.com/…`) are accepted. Stock
+`.tiktok2` still works and shows up in the menu. If every downloader fails, the
+console logs one line with each reason:
+`[RF] tiktok failed for <url> — gallery-dl: … | yt-dlp: … | tikwm: … | ruhend: …`
 
 ## Install
 Extract `nexus-powerpack.zip` into `/home/container/mellow-md/` (keep config.env,

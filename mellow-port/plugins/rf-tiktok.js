@@ -45,7 +45,7 @@ export function extractTikTokUrl(text) {
 async function tikwmLookup(url) {
   return serialise(async () => {
     let last;
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 2; attempt++) {
       const endpoint = `${TIKWM_API}?url=${encodeURIComponent(url)}&hd=1`;
       let j;
       try {
@@ -55,7 +55,7 @@ async function tikwmLookup(url) {
             "accept": "application/json,text/plain,*/*",
             "referer": "https://www.tikwm.com/",
           },
-        }, 30000);
+        }, 15000);
       } catch (e) {
         last = e;
         await sleep(800 * (attempt + 1));
@@ -187,41 +187,18 @@ async function sendImages(sock, chatId, msg, urls, caption) {
   return sent;
 }
 
-/** Try every downloader in order; returns true once something was delivered. */
+/** Try every downloader in order; returns true once something was delivered.
+ *  Order follows Mellow upstream: gallery-dl (its .tiktok since 4 Nov), then
+ *  yt-dlp (its .tiktok2 / what .ytv uses), then TikWM, then ruhend. */
 export async function downloadTikTok(sock, chatId, msg, url, deps = {}) {
   const lookup = deps.tikwmLookup || tikwmLookup;
   const ytdlp = deps.ytDlpVideo || ytDlpVideo;
   const gallery = deps.galleryFiles || galleryFiles;
   const ruhend = deps.ruhendLookup || ruhendLookup;
   const failures = [];
-  let caption = "🎵 TikTok";
+  const caption = "🎵 TikTok";
 
-  // 1) TikWM: fast, gives title + slideshow images.
-  try {
-    const data = await lookup(url);
-    const title = cleanTitle(data);
-    if (title) caption = `🎵 ${title}`;
-    const images = (Array.isArray(data.images) ? data.images : [])
-      .map((item) => absoluteTikwm(typeof item === "string" ? item : item?.url))
-      .filter(Boolean)
-      .slice(0, MAX_IMAGES);
-    if (images.length && await sendImages(sock, chatId, msg, images, caption)) return true;
-    const videoUrl = absoluteTikwm(data.hdplay || data.play || data.wmplay);
-    if (videoUrl && await sendVideo(sock, chatId, msg, videoUrl, caption)) return true;
-    failures.push("tikwm: no deliverable media");
-  } catch (e) {
-    failures.push(`tikwm: ${e.message}`);
-  }
-
-  // 2) yt-dlp (what .ytv uses).
-  try {
-    await sendBufferVideo(sock, chatId, msg, await ytdlp(url), caption);
-    return true;
-  } catch (e) {
-    failures.push(`yt-dlp: ${e.message}`);
-  }
-
-  // 3) gallery-dl (videos and photo posts).
+  // 1) gallery-dl (videos and photo posts).
   try {
     const files = await gallery(url);
     let sent = 0;
@@ -237,6 +214,31 @@ export async function downloadTikTok(sock, chatId, msg, url, deps = {}) {
     failures.push("gallery-dl: no files");
   } catch (e) {
     failures.push(`gallery-dl: ${e.message}`);
+  }
+
+  // 2) yt-dlp.
+  try {
+    await sendBufferVideo(sock, chatId, msg, await ytdlp(url), caption);
+    return true;
+  } catch (e) {
+    failures.push(`yt-dlp: ${e.message}`);
+  }
+
+  // 3) TikWM: gives the title and slideshow images.
+  try {
+    const data = await lookup(url);
+    const title = cleanTitle(data);
+    const cap = title ? `🎵 ${title}` : caption;
+    const images = (Array.isArray(data.images) ? data.images : [])
+      .map((item) => absoluteTikwm(typeof item === "string" ? item : item?.url))
+      .filter(Boolean)
+      .slice(0, MAX_IMAGES);
+    if (images.length && await sendImages(sock, chatId, msg, images, cap)) return true;
+    const videoUrl = absoluteTikwm(data.hdplay || data.play || data.wmplay);
+    if (videoUrl && await sendVideo(sock, chatId, msg, videoUrl, cap)) return true;
+    failures.push("tikwm: no deliverable media");
+  } catch (e) {
+    failures.push(`tikwm: ${e.message}`);
   }
 
   // 4) ruhend-scraper.
