@@ -373,7 +373,17 @@ async function handleNexus(sock, msg, args, mellow) {
         }
       } catch (e) { console.error('[RF] nexus media fetch failed:', e.message); }
     }
-    const { text: answer } = await askNexus(prompt, { sock, msg, mellow, chatId, isGroup: chatId.endsWith('@g.us'), mentions, speaker, image, userText: text });
+    // Big jobs: say so after a while instead of going quiet.
+    const progressMs = Math.max(5000, parseInt(process.env.NEXUS_PROGRESS_MS, 10) || 25000);
+    const progress = setTimeout(() => {
+      reply(sock, msg, '⚡ On it — this one\'s a big one. Give me a moment.').catch(() => {});
+    }, progressMs);
+    let answer;
+    try {
+      ({ text: answer } = await askNexus(prompt, { sock, msg, mellow, chatId, isGroup: chatId.endsWith('@g.us'), mentions, speaker, image, userText: text }));
+    } finally {
+      clearTimeout(progress);
+    }
     // A media/GIF/sticker command already posted the actual reply. If the model
     // had nothing genuine to add, stay silent instead of sending a receipt.
     if (!answer) return;

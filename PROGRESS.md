@@ -1274,3 +1274,6 @@ Deploy instructions: mellow-port/LAUNCHER-RECOVERY.md. NOT DEPLOYED: replace
 ## 2026-12-01 — Sound sticker extraction / removal
 - `rf/lib/audio-sticker.js`: decoder patch (Message field 134 / StickerMessage field 26 re-read from raw bytes after the normal decode; nested/quoted decodes covered; idempotent; applied when the plugin loads). Verified with real Baileys.
 - `.asticker audio [mp3]`, `mute`, `grab` (sound sticker, video or voice note); swapping a sound sticker's sound; round video notes (ptvMessage); clearer "no sound" replies. Tests 107/107.
+
+## 2026-12-01 — NEXUS "came back empty" on big asks
+- Root cause: final tools-off round on Claude dropped tool definitions while history held tool_use, so the request failed; the rescue ignored `lastText`. Fix: final round keeps tools + `tool_choice: none` (Gemini `toolConfig NONE`), with a fallback for accounts rejecting tool_choice; rescue uses lastText and logs the reason; Claude per-call timeout = max(NEXUS, CLAUDE), ≥120 s on Opus, timeout retried once; 12 rounds + 4-min turn budget; "On it" progress reply after 25 s. Tests 110/110 (new nexus-loop test loads the real nexus.js). Doc: `mellow-port/NEXUS-LONG-TURNS.md`.

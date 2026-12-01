@@ -21,6 +21,7 @@ import { airingBetween } from '../services/anime.js';
 import {
   aiChat, claudeComplete, claudeReady, currentClaudeModel, currentProvider,
   geminiComplete, geminiReady, providerLabel, providerNoKeyMessage,
+  CLAUDE_TIMEOUT_MS,
 } from './ai-client.js';
 import {
   addReminder, addDeadline, addTimetable, addNote, addIdea, addTodo, addExpense,
@@ -1755,7 +1756,17 @@ export function toClaudeUserBlocks(userParts) {
 // Both providers expose the same tiny adapter shape (complete / addToolResults /
 // addUserText), so the anti-bluff and language-law checks stay identical no
 // matter whether NEXUS is on Gemini or Claude.
-const NEXUS_ROUNDS = 8;
+// Rounds of think → tools → think. Big asks ("do something impressive") chain
+// many tool calls, so allow more rounds, but cap the whole turn with a time
+// budget: when it runs low the next round is the final, tools-off one.
+const NEXUS_ROUNDS = Math.min(20, Math.max(4, parseInt(process.env.NEXUS_ROUNDS, 10) || 12));
+const NEXUS_TURN_BUDGET_MS = Math.max(60000, parseInt(process.env.NEXUS_TURN_BUDGET_MS, 10) || 240000);
+// Claude (Opus especially) thinks longer per call than Gemini: give it the
+// Claude timeout, and at least 2 min on Opus.
+function claudeCallTimeout() {
+  const base = Math.max(NEXUS_TIMEOUT_MS, CLAUDE_TIMEOUT_MS);
+  return /opus/i.test(String(currentClaudeModel() || '')) ? Math.max(base, 120000) : base;
+}
 
 function geminiAgent(system, history, userParts) {
   const contents = [
@@ -1764,17 +1775,24 @@ function geminiAgent(system, history, userParts) {
   ];
   return {
     async complete({ tools }) {
-      const opts = { tools: tools ? GEMINI_TOOL_DECLS : undefined, systemInstruction: system, timeoutMs: NEXUS_TIMEOUT_MS };
+      // Final round: keep the declarations (the history has function calls) but
+      // forbid new calls, so the model must answer in text.
+      const hasCalls = contents.some(c => (c.parts || []).some(p => p.functionCall));
+      const opts = tools
+        ? { tools: GEMINI_TOOL_DECLS, systemInstruction: system, timeoutMs: NEXUS_TIMEOUT_MS }
+        : hasCalls
+          ? { tools: GEMINI_TOOL_DECLS, toolConfig: { functionCallingConfig: { mode: 'NONE' } }, systemInstruction: system, timeoutMs: NEXUS_TIMEOUT_MS }
+          : { systemInstruction: system, timeoutMs: NEXUS_TIMEOUT_MS };
       let content = await geminiComplete(contents, opts);
       if (!content?.parts?.length) content = await geminiComplete(contents, opts);   // one retry on an empty candidate
       contents.push(content);
       return {
         text: (content.parts || []).filter(p => p.text && !p.thought).map(p => p.text).join('').trim(),
-        calls: (content.parts || []).filter(p => p.functionCall).map(p => ({
+        calls: tools ? (content.parts || []).filter(p => p.functionCall).map(p => ({
           id: null,
           name: p.functionCall.name,
           args: p.functionCall.args || {},
-        })),
+        })) : [],
       };
     },
     addToolResults(results) {
@@ -1803,24 +1821,31 @@ function claudeAgent(system, history, userParts) {
   ];
   return {
     async complete({ tools }) {
-      let j = await claudeComplete(messages, {
-        tools: tools ? CLAUDE_TOOL_DECLS : undefined,
+      // Final round: the history holds tool_use blocks, and the API needs the
+      // tool definitions for those — so keep them and forbid new calls
+      // (tool_choice none) instead of dropping them. Accounts that reject
+      // tool_choice get the tools with any calls simply ignored.
+      const hasToolHistory = messages.some(m => Array.isArray(m.content) && m.content.some(b => b.type === 'tool_use'));
+      const opts = {
+        tools: tools || hasToolHistory ? CLAUDE_TOOL_DECLS : undefined,
+        toolChoice: !tools && hasToolHistory ? { type: 'none' } : undefined,
         system,
         model: currentClaudeModel(),
-        timeoutMs: NEXUS_TIMEOUT_MS,
-      });
-      if (!j.content?.some(b => b.type === 'text' || b.type === 'tool_use')) {
-        j = await claudeComplete(messages, {
-          tools: tools ? CLAUDE_TOOL_DECLS : undefined,
-          system,
-          model: currentClaudeModel(),
-          timeoutMs: NEXUS_TIMEOUT_MS,
-        });
+        timeoutMs: claudeCallTimeout(),
+      };
+      let j;
+      try { j = await claudeComplete(messages, opts); }
+      catch (e) {
+        if (!(opts.toolChoice && e.status === 400 && /tool_choice/i.test(String(e.body || e.message)))) throw e;
+        j = await claudeComplete(messages, { ...opts, toolChoice: undefined });
       }
-      messages.push({ role: 'assistant', content: j.content });
+      if (!j.content?.some(b => b.type === 'text' || b.type === 'tool_use')) j = await claudeComplete(messages, opts);
+      // On the final round any tool calls are dropped, so the history stays valid.
+      const content = tools ? j.content : (j.content || []).filter(b => b.type !== 'tool_use');
+      messages.push({ role: 'assistant', content: content.length ? content : [{ type: 'text', text: '…' }] });
       return {
         text: (j.content || []).filter(b => b.type === 'text').map(b => b.text || '').join('').trim(),
-        calls: (j.content || []).filter(b => b.type === 'tool_use').map(b => ({
+        calls: !tools ? [] : (j.content || []).filter(b => b.type === 'tool_use').map(b => ({
           id: b.id,
           name: b.name,
           args: b.input || {},
@@ -1870,8 +1895,16 @@ async function runAgent(system, history, userParts, ctx) {
   let outputDelivered = 0;                  // tools that already posted their own output
   let bluffPasses = 0;                      // anti-bluff replays used (max 1)
   let pidginPasses = 0;                     // pidgin-law replays used (max 1)
+  const started = Date.now();
+  let rounds = 0;
   for (let i = 0; i < NEXUS_ROUNDS; i++) {
-    const lastRound = i === NEXUS_ROUNDS - 1;
+    rounds = i + 1;
+    // Out of rounds, or the turn has used most of its time budget: this is the
+    // final, tools-off round — "tell him what you did".
+    const lastRound = i === NEXUS_ROUNDS - 1 || Date.now() - started > NEXUS_TURN_BUDGET_MS * 0.75;
+    if (lastRound && i > 0 && i < NEXUS_ROUNDS - 1) {
+      agent.addUserText('[System: time is nearly up for this turn. Stop using tools and tell him, briefly, what you did and anything left undone.]');
+    }
     // On the FINAL round the tools are withdrawn so the model MUST answer in text —
     // otherwise tool-hungry turns burn every round and the user gets a non-answer
     // (that empty turn is what produced the frequent "didn't get a response" line).
@@ -1923,11 +1956,14 @@ async function runAgent(system, history, userParts, ctx) {
   // of what WAS done → last resort. A genuine provider failure with nothing to
   // rescue still surfaces as the provider error above.
   if (!final) {
-    if (loopErr && !lastText && !actions.length) throw loopErr;
-    if (outputDelivered) final = '';
+    if (loopErr && !lastText && !actions.length && !outputDelivered) throw loopErr;
+    console.error(`[RF] NEXUS turn ended without a final answer: rounds=${rounds} tools_ok=${toolSuccesses} delivered=${outputDelivered} actions=${actions.length} last_text=${lastText ? 'yes' : 'no'} error=${loopErr ? loopErr.message : 'none'} (${Math.round((Date.now() - started) / 1000)}s)`);
+    if (lastText) final = lastText;                 // what it had already written
+    else if (outputDelivered) final = '';
     else if (actions.length) {
       final = actions.every(a => /^scheduled #/.test(String(a))) ? 'Scheduled.' : 'Done.';
-    } else final = '🤔 That one came back empty — ask me again.';
+    } else if (loopErr) final = `I ran out of road on that one (${/timed out/i.test(loopErr.message) ? 'the model took too long' : 'the model errored'}). Try a narrower ask.`;
+    else final = '🤔 That one came back empty — ask me again.';
   }
   // A command already put its real output in the chat. A mechanical receipt
   // ("Done", "Sent 20 stickers", "ran X — the command replied…") is pure noise;

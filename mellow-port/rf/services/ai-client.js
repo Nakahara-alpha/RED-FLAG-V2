@@ -260,9 +260,10 @@ export function geminiReady() { return geminiKeys().length > 0; }
  * Used by the NEXUS agent loop. Multi-key with rotation, like geminiGenerate.
  * `tools` is Gemini's shape: [{ functionDeclarations: [...] }].
  */
-export async function geminiComplete(contents, { tools, systemInstruction, model = GEMINI_MODEL, timeoutMs = AI_TIMEOUT_MS } = {}) {
+export async function geminiComplete(contents, { tools, toolConfig, systemInstruction, model = GEMINI_MODEL, timeoutMs = AI_TIMEOUT_MS } = {}) {
   const base = { contents };
   if (tools) base.tools = tools;
+  if (tools && toolConfig) base.toolConfig = toolConfig;
   if (systemInstruction) base.systemInstruction = { parts: [{ text: systemInstruction }] };
   return geminiRequest(base, { model, timeoutMs });
 }
@@ -271,7 +272,7 @@ export async function geminiComplete(contents, { tools, systemInstruction, model
 const CLAUDE_URL = 'https://api.anthropic.com/v1/messages';
 const CLAUDE_API_VERSION = '2023-06-01';
 const CLAUDE_MAX_TOKENS = Math.max(1024, parseInt(process.env.CLAUDE_MAX_TOKENS, 10) || 8192);
-const CLAUDE_TIMEOUT_MS = Math.max(30000, parseInt(process.env.CLAUDE_TIMEOUT_MS, 10) || 90000);
+export const CLAUDE_TIMEOUT_MS = Math.max(30000, parseInt(process.env.CLAUDE_TIMEOUT_MS, 10) || 90000);
 const CLAUDE_EFFORT = (() => {
   const v = String(process.env.CLAUDE_EFFORT || 'medium').trim().toLowerCase();
   return ['low', 'medium', 'high', 'xhigh', 'max'].includes(v) ? v : 'medium';
@@ -304,7 +305,8 @@ async function claudeRequest(body, { timeoutMs = CLAUDE_TIMEOUT_MS } = {}) {
       });
     } catch (e) {
       lastErr = new Error(`claude: ${e.name === 'TimeoutError' ? 'request timed out' : e.message}`);
-      if (attempt < 2) { await sleep(500 * (attempt + 1)); continue; }
+      // A timed-out call already burned the whole budget — retry it once, not twice.
+      if (attempt < (e.name === 'TimeoutError' ? 1 : 2)) { await sleep(500 * (attempt + 1)); continue; }
       throw lastErr;
     }
     if (res.ok) return res.json();
@@ -335,6 +337,7 @@ async function claudeRequest(body, { timeoutMs = CLAUDE_TIMEOUT_MS } = {}) {
  */
 export async function claudeComplete(messages, {
   tools,
+  toolChoice,
   system,
   model,
   maxTokens = CLAUDE_MAX_TOKENS,
@@ -348,6 +351,7 @@ export async function claudeComplete(messages, {
   };
   if (system) body.system = String(system);
   if (tools?.length) body.tools = tools;
+  if (tools?.length && toolChoice) body.tool_choice = toolChoice;
   const j = await claudeRequest(body, { timeoutMs });
   if (!Array.isArray(j.content) || !j.content.length) throw new Error('claude: empty response');
   return j;
