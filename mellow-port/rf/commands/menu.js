@@ -36,7 +36,9 @@ const SECTIONS = [
     ['antidelete', 'antidelete on/off · all <number>', 'Deleted msgs → your DM (per chat) or all → one number', 'antidelete all 2348012345678'],
     ['antiword', 'antiword add/remove/list/on/off', 'Banned-word filter for this group', 'antiword add spoiler'],
     ['antilink', 'antilink on/off · whitelist add <pat>', 'Delete links, warn → kick repeaters', 'antilink whitelist add youtube.com'],
-    ['vv', 'vv (reply to view-once)', 'Re-open a view-once HERE', 'reply → vv'],
+    ['vv', 'vv [me] (reply to view-once)', 'Re-open a view-once (photo/video/voice/text)', 'reply → vv me'],
+    ['vo', 'vo <text> · (reply) · to <number> <text>', 'Send a view-once TEXT', 'vo the wifi password is 1234', ['votext', 'once']],
+    ['antivo', 'antivo on/off · global on/off · mode all/text', 'Auto-save view-once msgs to your DM', 'antivo global on', ['antiviewonce', 'avo']],
   ]],
   ['💾', 'SAVE & CAPTURE', [
     ['pin', 'pin [tag] (reply) · pin get <id>', 'Save a replied msg (text or media)', 'reply → pin recipes'],

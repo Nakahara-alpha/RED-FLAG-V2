@@ -125,18 +125,22 @@ export async function botIsAdmin(sock, chatId) {
 
 // ── message content ──────────────────────────────────────────────────────────
 export function unwrapMessage(message) {
-  if (!message) return message;
-  return message.ephemeralMessage?.message
-    || message.viewOnceMessage?.message
-    || message.viewOnceMessageV2?.message
-    || message.viewOnceMessageV2Extension?.message
-    || message;
+  // Peel nested wrappers (disappearing + view-once can stack). Bounded loop.
+  for (let i = 0; message && i < 8; i++) {
+    const next = message.ephemeralMessage?.message
+      || message.viewOnceMessage?.message
+      || message.viewOnceMessageV2?.message
+      || message.viewOnceMessageV2Extension?.message;
+    if (!next) break;
+    message = next;
+  }
+  return message;
 }
 export function isViewOnce(message) {
   if (!message) return false;
   if (message.viewOnceMessage || message.viewOnceMessageV2 || message.viewOnceMessageV2Extension) return true;
   const m = message.ephemeralMessage?.message || message;
-  return !!(m.imageMessage?.viewOnce || m.videoMessage?.viewOnce || m.audioMessage?.viewOnce);
+  return !!(m.imageMessage?.viewOnce || m.videoMessage?.viewOnce || m.audioMessage?.viewOnce || m.extendedTextMessage?.viewOnce);
 }
 export function getText(message) {
   const m = unwrapMessage(message);

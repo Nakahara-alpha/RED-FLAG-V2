@@ -1,6 +1,9 @@
+import { viewOnceInfo, commandContext, formatRevealedText } from "../rf/lib/viewonce.js";
+import { quotedViewOnceText } from "../rf/commands/viewonce.js";
+
 export default {
   name: "vv",
-  description: "Reveal a quoted view-once media",
+  description: "Reveal a quoted view-once (photo, video, voice note or text)",
   category: "Media",
   usage: "Reply to a view-once message with .vv || .vv me (to send to yourself)",
   execute: async (sock, msg, args, mellow = {}) => {
@@ -11,6 +14,23 @@ export default {
           text: "Reply to a view-once message with .vv",
         });
       }
+      // RED FLAG patch (3): view-once TEXT (WhatsApp, Nov 2026). Quoted copies
+      // often arrive with the text withheld, so fall back to the live cache.
+      const voInfo = viewOnceInfo(quotedMessage);
+      if (voInfo.kind === "text" || voInfo.empty) {
+        const stanzaId = commandContext(msg)?.stanzaId;
+        const got = quotedViewOnceText(quotedMessage, stanzaId);
+        if (!got.ok) {
+          return sock.sendMessage(chatID, {
+            text: got.reason === "withheld"
+              ? "👁️ WhatsApp hid that view-once text from the bot, and it wasn't received live, so it can't be revealed. Turn on .antivo to catch the next ones as they arrive."
+              : "Quoted message is not a view-once message.",
+          });
+        }
+        const revealed = formatRevealedText(got.text);
+        return sock.sendMessage(args[0] === "me" ? botID : chatID, { text: revealed });
+      }
+
       let actualMessage = quotedMessage;
 
       // RED FLAG patch (1): remember whether WhatsApp wrapped it as a view-once.

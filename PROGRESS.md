@@ -1203,3 +1203,13 @@ Deploy instructions: mellow-port/LAUNCHER-RECOVERY.md. NOT DEPLOYED: replace
 - Added reply-to-audio .transcribe / .vn using existing Groq Whisper helper, MIME-aware filenames, 20 MiB guards, download deadline, readable provider errors, and transcript chunking. Added menu entry.
 - Added SERVER-UPDATE.md and refreshed nexus-powerpack.zip with matching sources and deployment notes; user DB/config/auth excluded and untouched.
 - Regression checks cover launcher recovery, socket lifecycle, handler dispatch, transcription, and patch idempotence. Also verified patch anchors against current public Mellow upstream. Tests use mocked external services and temporary fixtures; no live deployment, pairing, or transcription performed.
+
+## 2026-12-01 — View-once text (new WhatsApp feature)
+
+- New `rf/lib/viewonce.js` (wire-shape detection incl. stripped wrappers, builder, media payloads) and `rf/commands/viewonce.js`.
+- `.vo <text>` / reply `.vo` / `.vo to <number> <text>` send view-once text (raw relay, inner `viewOnce` flag, wrapper switchable via `VIEWONCE_TEXT_WRAPPER`); owner's command is deleted after sending unless `VO_KEEP_COMMAND=1`.
+- `.vv` reveals view-once text, falling back to msg_cache when WhatsApp withholds the text from the quoted copy.
+- `.antivo on|off|global|mode` auto-captures live view-once text + media to the owner DM (deduped, 50 MB cap, never fromMe/status).
+- NEXUS: `open_viewonce` handles text; `send_message` gains `view_once`; arsenal lines added. `unwrapMessage` now peels stacked wrappers; `isViewOnce` detects text.
+- Sound stickers NOT implemented: no proto field in Baileys 7.0.0-rc14 or master.
+- Tests 42/42 (9 new); real Baileys protobuf round-trip verified. Not live-tested. Powerpack rebuilt (62 entries). Deploy: `mellow-port/VIEWONCE-UPDATE.md`.

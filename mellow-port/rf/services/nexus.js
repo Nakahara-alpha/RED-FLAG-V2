@@ -15,6 +15,8 @@ import { sudoBlocked } from '../lib/sudo-guard.js';
 import { nextOccurrence } from '../commands/productivity.js';
 import { fetchHeadlines } from '../commands/news.js';
 import { searchCommands } from '../commands/menu.js';
+import { sendViewOnceText, quotedViewOnceText } from '../commands/viewonce.js';
+import { formatRevealedText } from '../lib/viewonce.js';
 import { airingBetween } from '../services/anime.js';
 import {
   aiChat, claudeComplete, claudeReady, currentClaudeModel, currentProvider,
@@ -1020,7 +1022,6 @@ const TOOLS = [
         return { error: `the message he replied to is ${type === 'text' ? 'plain text' : `a plain ${type}`} — not a view-once. Nothing to open, nothing was sent.` };
       }
       const mediaNode = inner.imageMessage || inner.videoMessage || inner.audioMessage || inner.documentMessage || inner.stickerMessage;
-      if (!mediaNode) return { error: 'found the view-once wrapper but no openable media inside. Nothing was sent.' };
       const dest = String(to || 'me').trim().toLowerCase();
       let jid, label;
       if (dest === 'here' || dest === 'current' || dest === 'chat') {
@@ -1031,6 +1032,18 @@ const TOOLS = [
         if (!num) return { error: "your DM address isn't resolvable right now (OWNER_NUMBER missing). Nothing was sent." };
         jid = `${num}@s.whatsapp.net`;
         label = `your DM (+${num})`;
+      }
+      if (!mediaNode) {
+        // View-once TEXT (or a wrapper WhatsApp emptied): reveal from the quote or the live cache.
+        const got = quotedViewOnceText(q.message, q.stanzaId);
+        if (!got.ok) {
+          return { error: got.reason === 'withheld'
+            ? "WhatsApp hid that view-once text from the bot and it wasn't caught live, so it can't be opened. Suggest he turns on antivo so future ones are saved as they arrive. Nothing was sent."
+            : 'found the view-once wrapper but nothing openable inside. Nothing was sent.' };
+        }
+        try { await sock.sendMessage(jid, { text: formatRevealedText(got.text) }); }
+        catch (e) { return { error: `sending failed: ${e.message}. Nothing was sent.` }; }
+        return { ok: true, summary: `opened the view-once text and sent it to ${label}`, delivered: true };
       }
       let buffer;
       try { buffer = await downloadQuoted(msg); }
@@ -1140,8 +1153,9 @@ const TOOLS = [
     parameters: S({
       to: str('phone number with country code (e.g. +234 814 127 0677), a saved contact name, or a full chat jid'),
       text: str('the exact message text to send'),
+      view_once: { type: 'boolean', description: 'true = send as a VIEW-ONCE text (the recipient can open it once). Only when he asks for view-once / "once" / "disappear after reading".' },
     }, ['to', 'text']),
-    run: async ({ to, text }, ctx) => {
+    run: async ({ to, text, view_once }, ctx) => {
       const sock = ctx?.sock;
       if (!sock) return { error: 'no live socket to send from — nothing was sent.' };
       const body = String(text ?? '').trim();
@@ -1183,9 +1197,13 @@ const TOOLS = [
         jid = c.phone ? `${c.phone}@s.whatsapp.net` : c.jid;
         label = `${c.name}${c.phone ? ` (+${c.phone})` : ''}`;
       }
-      try { await sock.sendMessage(jid, { text: body }); }
+      const viewOnce = view_once === true || view_once === 'true';
+      try {
+        if (viewOnce) await sendViewOnceText(sock, jid, body);
+        else await sock.sendMessage(jid, { text: body });
+      }
       catch (e) { return { error: `WhatsApp refused the send to ${label}: ${e.message}. Nothing was delivered.` }; }
-      return { ok: true, summary: `sent the text to ${label} (${body.length} chars) — WhatsApp accepted the send` };
+      return { ok: true, summary: `sent the ${viewOnce ? 'view-once ' : ''}text to ${label} (${body.length} chars) — WhatsApp accepted the send` };
     },
   },
   {
@@ -1368,7 +1386,9 @@ let commandArsenalLoading = false;
 // the point ("vv me" saves a view-once into the owner's DM). These override the
 // registry line — and cover it while the registry is still warming up.
 const KEY_COMMAND_HINTS = new Map([
-  ['vv', 'vv — reply to a view-once: "vv" re-opens it here, "vv me" sends it to your OWN DM'],
+  ['vv', 'vv — reply to a view-once (photo/video/voice/TEXT): "vv" re-opens it here, "vv me" sends it to your OWN DM'],
+  ['vo', 'vo <text> — send a VIEW-ONCE text here; reply to a text with vo to re-send it view-once; vo to <number> <text> for someone else'],
+  ['antivo', 'antivo on/off — auto-save every view-once (text + media) from this chat into your DM; antivo global on/off for all chats; antivo mode text|all'],
   ['antidelete', 'antidelete me/on/off/<number> — deleted messages forwarded to your DM'],
   ['lyrics', "lyrics — fetch a song's REAL full lyrics (lyrics <song or artist — song>)"],
   ['play', 'play — search + download a song (play <name or link>)'],
