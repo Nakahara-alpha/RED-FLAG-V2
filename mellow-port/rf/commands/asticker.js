@@ -13,14 +13,20 @@
 //     video 0:12 / sound 1:05                                move just the picture / just the sound
 //     8s                                                     length, 1-15 seconds
 //     saved                                                  use the saved sound on a video
+//   on a sound sticker: audio [mp3] (its sound) · mute (silent copy) · grab (save its sound)
+//   grab on a video / voice note: keep just its sound for later
 //   .asticker clear | status
 import { downloadContentFromMessage, prepareWAMessageMedia, proto } from '@whiskeysockets/baileys';
 import { reply, PREFIX, unwrapMessage } from '../lib/helpers.js';
 import {
   ensureAudioStickerProto, buildAudioSticker, runFfmpeg, toVoiceOpus, videoToAnimatedWebp, imageToCroppedWebp,
-  hasAudioStream, stickerExif, addWebpExif, STICKER_SECONDS,
+  hasAudioStream, stickerExif, addWebpExif, soundStickerOf, STICKER_SECONDS,
 } from '../lib/audio-sticker.js';
 import { makeNoCropSticker } from './sticker.js';
+
+// Teach Baileys to read AND write sound stickers as soon as the plugin loads,
+// i.e. before the socket connects, so incoming ones keep their sound.
+try { ensureAudioStickerProto(proto); } catch { /* not running inside Mellow (tests) */ }
 
 const MAX_INPUT_BYTES = 30 * 1024 * 1024;
 const SAVED_TTL_MS = 60 * 60 * 1000;
@@ -132,8 +138,8 @@ async function sendSoundSticker(sock, chatId, webpOrNode, opus, deps) {
   if (Buffer.isBuffer(webpOrNode)) {
     ({ stickerMessage } = await deps.prepareWAMessageMedia({ sticker: webpOrNode }, { upload }));
   } else {
-    // Re-use an existing sticker's upload; drop its reply context.
-    const { contextInfo, ...rest } = webpOrNode;
+    // Re-use an existing sticker's upload; drop its reply context and any old sound.
+    const { contextInfo, audioMessage: _oldSound, ...rest } = webpOrNode;
     stickerMessage = rest;
   }
   return sock.relayMessage(chatId, buildAudioSticker(deps.proto, stickerMessage, audioMessage), {});
@@ -163,6 +169,50 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
   }
 
   const q = quotedOf(msg, mellow);
+  const sound = soundStickerOf(q);
+
+  // ── working ON a sound sticker: get its sound, strip it, or keep it ──
+  const isGrab = /^(grab|steal|save|keep)$/.test(sub);
+  // "grab" on a video / round video note: keep just its sound for later.
+  const grabVideo = isGrab && !sound && (q?.videoMessage || q?.ptvMessage);
+  if (grabVideo) {
+    try {
+      const buf = await deps.download(grabVideo, 'video');
+      const opus = await opusFrom(buf, extOf(grabVideo.mimetype, 'mp4'), soundStart, seconds, deps);
+      if (!opus?.length) throw new Error('that video has no sound');
+      saved.set(key, { opus, at: Date.now(), label: `from a video${soundStart ? ` at ${fmtTime(soundStart)}` : ''}` });
+      return reply(sock, msg, `🔊 Sound saved from that video (up to ${seconds}s). Now reply to any *sticker, image or video* with *${p}asticker* to put it on.`);
+    } catch (err) {
+      return reply(sock, msg, `🔊 Couldn't take that video's sound: ${err?.message || 'unknown error'}`);
+    }
+  }
+  if (/^(audio|sound|extract|getaudio|mp3)$/.test(sub) || /^(mute|silent|remove|nosound|strip|unsound)$/.test(sub) || (isGrab && !q?.audioMessage)) {
+    if (!sound) {
+      return reply(sock, msg, q?.stickerMessage
+        ? '🔇 That sticker has no sound — nothing to take.'
+        : `🔊 Reply to a *sound sticker* with *${p}asticker ${sub}*${isGrab ? ' (or to a video / voice note to keep its sound)' : ''}.`);
+    }
+    try {
+      if (/^(mute|silent|remove|nosound|strip|unsound)$/.test(sub)) {
+        const webp = await deps.download(sound, 'sticker');
+        return reply(sock, msg, { sticker: webp });
+      }
+      const opus = await deps.download(sound.audioMessage, 'audio');
+      if (!opus?.length) throw new Error('the sound came back empty');
+      if (isGrab) {
+        saved.set(key, { opus, at: Date.now(), label: 'from a sound sticker' });
+        return reply(sock, msg, `🔊 Sound saved from that sticker. Now reply to any *sticker, image or video* with *${p}asticker* to put it on.`);
+      }
+      if (sub === 'mp3' || args.some(a => /^mp3$/i.test(a))) {
+        const mp3 = await deps.runFfmpeg(opus, ['-vn', '-c:a', 'libmp3lame', '-b:a', '128k', '-f', 'mp3'], 'ogg', 'mp3');
+        return reply(sock, msg, { audio: mp3, mimetype: 'audio/mpeg', ptt: false });
+      }
+      return reply(sock, msg, { audio: opus, mimetype: sound.audioMessage.mimetype || 'audio/ogg; codecs=opus', ptt: true });
+    } catch (err) {
+      console.error('[RF] asticker extract failed:', err?.message || err);
+      return reply(sock, msg, `🔊 Couldn't get that sticker's sound: ${err?.message || 'unknown error'}`);
+    }
+  }
   const usage =
     `🔊 *Sound stickers*\n\n` +
     `• Reply to a *video/GIF with sound* → sticker that plays its sound\n` +
@@ -174,6 +224,9 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
     `• *1:05* — start picture + sound at 1:05 · *video 0:12* / *sound 1:05* — move just one\n` +
     `• *8s* — length (max ${STICKER_SECONDS}s)\n` +
     `• *saved* — use your saved sound on a video · *fit* — whole frame (default)\n\n` +
+    `*On a sound sticker*:\n` +
+    `• *audio* — send its sound (add *mp3* for a file) · *mute* — silent copy · *grab* — save its sound\n` +
+    `• *grab* also works on a video or voice note: keeps just the sound\n\n` +
     `e.g. *${p}asticker crop right video 0:12 sound 1:05 6s* · *${p}asticker clear*`;
   if (!q) return reply(sock, msg, usage);
 
@@ -187,12 +240,13 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
       return reply(sock, msg, `🔊 Sound saved (${label}, up to ${seconds}s). Now reply to a *sticker, image or video* with *${p}asticker*.`);
     }
 
-    if (q.videoMessage) {
-      const buf = await deps.download(q.videoMessage, 'video');
-      const ext = extOf(q.videoMessage.mimetype, 'mp4');
+    const video = q.videoMessage || q.ptvMessage; // ptv = round video note
+    if (video) {
+      const buf = await deps.download(video, 'video');
+      const ext = extOf(video.mimetype, 'mp4');
       let opus;
       if (!useSaved) {
-        const audible = q.videoMessage.gifPlayback ? false : await deps.hasAudioStream(buf, ext);
+        const audible = video.gifPlayback ? false : await deps.hasAudioStream(buf, ext);
         if (audible !== false) {
           try { opus = await opusFrom(buf, ext, soundStart, seconds, deps); } catch (e) { if (audible === true) throw e; }
         }
@@ -207,11 +261,15 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
       return;
     }
 
-    if (q.stickerMessage || q.imageMessage) {
+    if (q.stickerMessage || q.imageMessage || sound) {
       if (!savedAudio) {
-        return reply(sock, msg, `🔊 No saved sound yet. Reply to a voice note or song with *${p}asticker* first, then reply to this again.`);
+        if (sound) {
+          return reply(sock, msg, `🔊 That's already a sound sticker.\n• *${p}asticker audio* — get its sound (add *mp3* for a file)\n• *${p}asticker mute* — a silent copy\n• *${p}asticker grab* — save its sound to put on another sticker\nTo swap its sound, save a new one first, then reply here again.`);
+        }
+        const what = q.imageMessage ? 'a photo' : 'a sticker';
+        return reply(sock, msg, `🔊 That's ${what} — it has no sound of its own.\nSave a sound first: reply to a voice note, song or video with *${p}asticker grab*, then reply to this again.`);
       }
-      let target = q.stickerMessage;
+      let target = sound || q.stickerMessage;
       if (!target) {
         const img = await deps.download(q.imageMessage, 'image');
         target = crop == null ? await deps.makeNoCropSticker(img) : await deps.imageToCroppedWebp(img, crop, imageExt(q.imageMessage.mimetype));

@@ -40,6 +40,29 @@ image. An existing sticker is already square, so crop is ignored for it.
 Aliases: `.astick`, `.astik`, `.soundsticker`, `.ssticker`. Sounds are capped at 15s.
 Inputs are capped at 30 MB. Each person's saved sound is kept separately.
 
+## Working on a sound sticker someone sent
+Baileys couldn't read incoming sound stickers: its protobuf decoder silently drops
+unknown fields, so the sound vanished. The bot now patches the **decoder** too (same
+fields 134/26, scanned from the raw bytes after the normal decode). This also works
+for a sound sticker quoted in a reply. Normal messages decode exactly as before.
+
+| Reply to a sound sticker with | You get |
+|---|---|
+| `.asticker audio` | its sound as a voice note |
+| `.asticker audio mp3` (or `.asticker mp3`) | its sound as an MP3 file |
+| `.asticker mute` | a silent copy (plain sticker, sound removed) |
+| `.asticker grab` | its sound saved, ready to put on another sticker/image/video |
+| `.asticker` (with a saved sound) | the same sticker with the sound **swapped** |
+
+`grab` also works on a video or round video note: it keeps just the sound, with
+`sound 0:20` / `5s` to pick the part. Round video notes (the circle ones) now work
+everywhere a video does. Replying to a plain photo or sticker without a saved sound
+now explains what's missing.
+
+Verified with real Baileys: an encoded sound sticker decodes with its audio (key
+intact), directly and quoted inside a reply; normal stickers are unaffected; the
+patch is idempotent.
+
 ## Server requirements
 `ffmpeg` with libwebp and libopus on PATH (Mellow already uses ffmpeg). `ffprobe` is
 optional; without it the bot just tries to extract the audio.

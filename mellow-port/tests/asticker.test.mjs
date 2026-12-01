@@ -7,14 +7,14 @@ import { loadModule } from './support.mjs';
 const CHAT = 'fixture@s.whatsapp.net';
 
 async function harness(over = {}) {
-  const replies = [], relays = [], uploads = [], calls = [];
+  const replies = [], relays = [], uploads = [], calls = [], sentObjs = [];
   const mod = await loadModule('rf/commands/asticker.js', {
     stubs: {
       '@whiskeysockets/baileys': { downloadContentFromMessage() {}, prepareWAMessageMedia() {}, proto: {} },
       '../lib/helpers.js': {
         PREFIX: () => '.',
         unwrapMessage: (m) => m?.ephemeralMessage?.message || m,
-        async reply(_s, _m, c) { replies.push(typeof c === 'string' ? c : c.text); },
+        async reply(_s, _m, c) { replies.push(typeof c === 'string' ? c : c.text); sentObjs.push(c); },
       },
       '../lib/audio-sticker.js': {
         STICKER_SECONDS: 15,
@@ -26,6 +26,7 @@ async function harness(over = {}) {
         imageToCroppedWebp: async (buf, crop, ext) => Buffer.from(`crop${JSON.stringify(crop)}.${ext}:${buf}`),
         hasAudioStream: async () => over.audible ?? true,
         stickerExif: () => Buffer.from('exif'),
+        soundStickerOf: (m) => { const st = m?.audioStickerMessage?.message?.stickerMessage || m?.stickerMessage; return st?.audioMessage ? st : null; },
         addWebpExif: (w) => Buffer.from(`${w}+exif`),
       },
       './sticker.js': { makeNoCropSticker: async (buf) => Buffer.from(`still:${buf}`) },
@@ -43,7 +44,7 @@ async function harness(over = {}) {
   const sock = { waUploadToServer() {}, relayMessage: async (jid, content) => { relays.push({ jid, content }); } };
   const run = (quotedMessage, args = [], sender = 'alice') =>
     mod.handleAsticker(sock, { key: { remoteJid: CHAT } }, args, { chatID: CHAT, senderID: sender, quotedMessage }, deps);
-  return { mod, run, replies, relays, uploads, calls };
+  return { mod, run, replies, relays, uploads, calls, sentObjs };
 }
 
 test('a video with sound becomes a sound sticker of its own audio', async () => {
@@ -75,7 +76,7 @@ test('save a voice note, then put it on a sticker, an image, or a silent video',
 
   // Saved sounds are per person.
   await h.run({ stickerMessage: { url: 'u' } }, [], 'bob');
-  assert.match(h.replies.at(-1), /No saved sound yet/);
+  assert.match(h.replies.at(-1), /That's a sticker — it has no sound of its own/);
 });
 
 test('"saved" overrides a video\'s own sound; a start time trims first', async () => {
@@ -103,7 +104,7 @@ test('helpful replies for no reply, silent video without saved sound, clear/stat
   assert.match(g.replies[3], /You have a saved sound/);
   await g.run(undefined, ['clear']);
   await g.run({ stickerMessage: {} });
-  assert.match(g.replies.at(-1), /No saved sound yet/);
+  assert.match(g.replies.at(-1), /it has no sound of its own/);
   assert.equal(g.relays.length, 0);
 });
 
@@ -181,4 +182,68 @@ test('WebP EXIF injection keeps a valid RIFF and sets the EXIF flag', async () =
   assert.match(out.toString('utf8'), /"sticker-pack-name":"P"/);
   const simple = Buffer.from('RIFF\x10\x00\x00\x00WEBPVP8 \x04\x00\x00\x00abcd', 'latin1');
   assert.equal(A.addWebpExif(simple, Buffer.from('e')), simple); // non-extended left alone
+});
+
+
+// ── working on sound stickers ────────────────────────────────────────────────
+const soundSticker = () => ({ audioStickerMessage: { message: { stickerMessage: { tag: 'stk', url: 'u', isAnimated: true, contextInfo: { x: 1 }, audioMessage: { tag: 'snd', mimetype: 'audio/ogg; codecs=opus', ptt: true } } } } });
+
+test('sound sticker → its sound as a voice note, or an mp3 file', async () => {
+  const h = await harness();
+  await h.run(soundSticker(), ['audio']);
+  assert.equal(h.sentObjs[0].audio.toString(), 'audio:snd');
+  assert.equal(h.sentObjs[0].ptt, true);
+  await h.run(soundSticker(), ['audio', 'mp3']);
+  assert.equal(h.sentObjs[1].audio.toString(), 'trim:audio:snd'); // stub ffmpeg output
+  assert.equal(h.sentObjs[1].mimetype, 'audio/mpeg');
+  assert.ok(h.calls.some(c => Array.isArray(c) && c[0] === 'ffmpeg' && c[1] === '-vn -c:a'));
+});
+
+test('sound sticker → silent copy (audio removed)', async () => {
+  const h = await harness();
+  await h.run(soundSticker(), ['mute']);
+  assert.equal(h.sentObjs[0].sticker.toString(), 'sticker:stk');
+  assert.equal(h.relays.length, 0);
+});
+
+test('grab a sound from a sound sticker or a video, then put it on something else', async () => {
+  const h = await harness();
+  await h.run(soundSticker(), ['grab']);
+  assert.match(h.replies[0], /Sound saved from that sticker/);
+  await h.run({ imageMessage: { tag: 'pic' } }, []);
+  assert.equal(h.relays[0].content.audioStickerMessage.audio.up, 'audio:snd');
+
+  const g = await harness();
+  await g.run({ videoMessage: { tag: 'clip', mimetype: 'video/mp4' } }, ['grab', 'sound', '0:20', '5s']);
+  assert.match(g.replies[0], /Sound saved from that video \(up to 5s\)/);
+  assert.deepEqual(g.calls.find(c => Array.isArray(c) && c[0] === 'ffmpeg'), ['ffmpeg', '-ss 20']);
+  await g.run({ stickerMessage: { url: 's2' } }, []);
+  assert.equal(g.relays[0].content.audioStickerMessage.audio.up, 'opus:trim:video:clip');
+});
+
+test('swapping a sound sticker\'s sound drops the old one; clear messages otherwise', async () => {
+  const h = await harness();
+  await h.run(soundSticker(), []);
+  assert.match(h.replies[0], /already a sound sticker[\s\S]*asticker audio[\s\S]*asticker mute[\s\S]*asticker grab/);
+  await h.run({ audioMessage: { tag: 'new', ptt: true } }, []);
+  await h.run(soundSticker(), []);
+  const st = h.relays[0].content.audioStickerMessage.sticker;
+  assert.equal(st.url, 'u');
+  assert.equal(st.audioMessage, undefined);   // old sound gone
+  assert.equal(st.contextInfo, undefined);
+  assert.equal(h.relays[0].content.audioStickerMessage.audio.up, 'opus:audio:new');
+
+  const g = await harness();
+  await g.run({ stickerMessage: { url: 'plain' } }, ['audio']);
+  assert.match(g.replies[0], /That sticker has no sound/);
+  await g.run({ imageMessage: {} }, []);
+  assert.match(g.replies[1], /That's a photo — it has no sound of its own/);
+  await g.run({ stickerMessage: {} }, []);
+  assert.match(g.replies[2], /That's a sticker — it has no sound of its own/);
+});
+
+test('round video notes (ptv) work like videos', async () => {
+  const h = await harness();
+  await h.run({ ptvMessage: { tag: 'round', mimetype: 'video/mp4' } }, ['crop']);
+  assert.equal(h.relays[0].content.audioStickerMessage.sticker.up, 'webp:video:round+exif');
 });

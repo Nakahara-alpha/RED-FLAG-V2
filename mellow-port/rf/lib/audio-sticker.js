@@ -16,9 +16,11 @@ import { randomBytes } from 'crypto';
 export const STICKER_SECONDS = 15;
 export const MAX_STICKER_BYTES = 900 * 1024;
 
-/** Teach Baileys' protobuf encoder the two missing fields. Idempotent, and
- *  compatible with upstream's identical patch (same prototype marker). */
+/** Teach Baileys' protobuf encoder AND decoder the two missing fields.
+ *  Idempotent; the encode half matches upstream Mellow's identical patch
+ *  (same prototype marker), the decode half has its own marker. */
 export function ensureAudioStickerProto(proto) {
+  ensureAudioStickerDecode(proto);
   const { Message } = proto;
   if ('audioStickerMessage' in Message.prototype) return false;
   const encodeMessage = Message.encode;
@@ -38,6 +40,78 @@ export function ensureAudioStickerProto(proto) {
   Message.prototype.audioStickerMessage = null;
   Message.StickerMessage.prototype.audioMessage = null;
   return true;
+}
+
+// ── decoding incoming sound stickers ─────────────────────────────────────────
+// protobufjs silently skips fields it doesn't know, so a received sound sticker
+// (or one quoted in a reply) used to arrive with its sound thrown away. Wrap the
+// decoders: after the normal decode, scan the same bytes for the missing field
+// and decode it ourselves. Nested decodes (quoted messages) go through the same
+// wrapped function because Baileys' generated code looks it up at call time.
+function readVarint(buf, pos) {
+  let result = 0, shift = 0, b;
+  do {
+    if (pos >= buf.length) return [result, pos];
+    b = buf[pos++];
+    result += (b & 0x7f) * 2 ** shift;
+    shift += 7;
+  } while (b & 0x80);
+  return [result, pos];
+}
+/** First length-delimited occurrence of `field` at the top level of a protobuf message. */
+export function findField(buf, field) {
+  let pos = 0;
+  while (pos < buf.length) {
+    let tag;
+    [tag, pos] = readVarint(buf, pos);
+    const f = Math.floor(tag / 8), wire = tag & 7;
+    if (wire === 0) [, pos] = readVarint(buf, pos);
+    else if (wire === 1) pos += 8;
+    else if (wire === 5) pos += 4;
+    else if (wire === 2) {
+      let len;
+      [len, pos] = readVarint(buf, pos);
+      if (f === field) return buf.subarray(pos, pos + len);
+      pos += len;
+    } else return null; // groups (deprecated) — give up quietly
+  }
+  return null;
+}
+const hasBytes = (buf, a, b) => {
+  for (let i = 0; i + 1 < buf.length; i++) if (buf[i] === a && buf[i + 1] === b) return true;
+  return false;
+};
+function wrapDecode(Type, field, tagBytes, attach) {
+  const original = Type.decode;
+  if (original.__rfAudioSticker) return;
+  const wrapped = function decode(r, l, e) {
+    const isReader = r && typeof r === 'object' && 'buf' in r && 'pos' in r;
+    const buf = isReader ? r.buf : r;
+    const start = isReader ? r.pos : 0;
+    const out = original.call(this, r, l, e);
+    try {
+      const end = isReader ? r.pos : buf.length;
+      const slice = buf.subarray(start, end);
+      if (hasBytes(slice, tagBytes[0], tagBytes[1])) {
+        const inner = findField(slice, field);
+        if (inner) attach(out, inner);
+      }
+    } catch { /* never break normal decoding */ }
+    return out;
+  };
+  wrapped.__rfAudioSticker = true;
+  Type.decode = wrapped;
+}
+export function ensureAudioStickerDecode(proto) {
+  const { Message } = proto;
+  wrapDecode(Message, 134, [0xb2, 0x08], (m, bytes) => { m.audioStickerMessage = Message.FutureProofMessage.decode(bytes); });
+  wrapDecode(Message.StickerMessage, 26, [0xd2, 0x01], (m, bytes) => { m.audioMessage = Message.AudioMessage.decode(bytes); });
+}
+
+/** The sticker node of a sound sticker in a (quoted) message, or null. */
+export function soundStickerOf(message) {
+  const st = message?.audioStickerMessage?.message?.stickerMessage || message?.stickerMessage;
+  return st?.audioMessage ? st : null;
 }
 
 /** The raw message content for a sound sticker. */
