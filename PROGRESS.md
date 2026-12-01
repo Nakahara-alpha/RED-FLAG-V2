@@ -1221,3 +1221,10 @@ Deploy instructions: mellow-port/LAUNCHER-RECOVERY.md. NOT DEPLOYED: replace
 - `rf/services/nexus.js`: arsenal warmed at boot and refreshed every 5 min, curated text preferred; `get_commands` refreshes the registry.
 - `plugins/rf-tiktok.js`: TikWM (images first, relative paths fixed) → yt-dlp via Mellow `lib/yt.js` (what .ytv uses) → gallery-dl → ruhend; scheme-less links; one log line with every failure reason.
 - Tests 48/48. Not live-tested. Deploy: `mellow-port/MENU-TIKTOK-UPDATE.md`.
+
+## 2026-12-01 — Sound stickers (.asticker)
+
+- Mellow upstream added `asticker` on 26-28 Nov (proto patch: Message field 134 `audioStickerMessage`, StickerMessage field 26 `audioMessage`). Ported self-contained (`rf/lib/audio-sticker.js`, `rf/commands/asticker.js`, `plugins/rf-asticker.js`) because the deployed Mellow lacks the upstream ffmpeg/webpmux helpers.
+- Extras over upstream: saved sound per person (1h), image/silent-video targets, `asticker 1:05` start offset, `saved`/`status`/`clear`, songs re-encoded to 15s opus, 30 MB input cap, EXIF pack meta without node-webpmux.
+- Verified: real Baileys encode at the right wire fields; real ffmpeg output (opus 15s, animated WebP 776 KB read back by libwebp). Tests 54/54. Not live-sent. Deploy: `mellow-port/ASTICKER-UPDATE.md`.
+- Upstream Mellow also added transcribe/pin/unpin/gif/prefix plugins that overlap ours — reconcile before any upstream update.

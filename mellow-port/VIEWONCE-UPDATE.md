@@ -57,12 +57,9 @@ VIEWONCE_TEXT_WRAPPER=none  # flag only, no wrapper
 
 Set `VO_KEEP_COMMAND=1` if you want `.vo` to leave your command message in the chat.
 
-## Sound stickers: not included
+## Sound stickers
 
-WhatsApp's sound stickers have no field in the WhatsApp protocol definitions
-Baileys ships with (checked 7.0.0-rc14 and GitHub `master`, 1 Dec 2026). The bot
-cannot send them, and an incoming one decodes without its sound. Support can be
-added once Baileys updates its protocol file.
+Now supported with `.asticker`. See `ASTICKER-UPDATE.md`.
 
 ## Verification
 
