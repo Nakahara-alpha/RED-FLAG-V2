@@ -895,6 +895,8 @@ const TOOLS = [
       catch (e) { return { error: `couldn't reach the command registry: ${e.message}` }; }
       const plugin = commandHandler.getCommand(name);
       if (!plugin?.command) return { error: `no command called "${name}" — check get_commands for the right one` };
+      // Session credentials are typed by the owner, never run through the AI.
+      if (plugin.command.name === 'session') return { error: 'session commands (status, backup, session ID) must be typed by the owner himself — tell him to type .session. Nothing was run.' };
       // Sudo/member wall: the commands the owner withholds from sudo'd members at
       // Mellow's gate can't be ghost-run through the AI either.
       const sp = ctx?.speaker;

@@ -10,6 +10,16 @@ import { loadModule, root } from './support.mjs';
 const upstream = `const options = {
     markOnlineOnConnect: process.env.ALWAYS_ONLINE === "true" || false,
 };
+export const startBot = async () => {
+  try {
+    await initSession(process.env.SESSION_ID);
+    await validateCreds();
+  } catch (error) {
+    process.exit(0);
+  }
+  const { state, saveCreds } = await useMultiFileAuthState("session");
+  sock.ev.on("creds.update", saveCreds);
+};
 export async function connectionUpdate(sock, { connection }) {
   if (connection === "open") {
     await sock.sendMessage('fixture', { text: 'connection greeting' });
@@ -59,6 +69,23 @@ test('hooks attach before a greeting can fail on an otherwise connected socket',
   await mod.evaluate();
   await assert.rejects(mod.namespace.connectionUpdate({ sendMessage: async () => { throw new Error('greeting failed'); } }, { connection: 'open' }), /greeting failed/);
   assert.equal(attached, 1);
+});
+
+test('session stamps replace Mellow\'s loader and strip back to the original lines', async () => {
+  const h = await patcher();
+  const results = h.patch.apply();
+  for (const m of ['RF-PATCH:session', 'RF-PATCH:session-validate', 'RF-PATCH:session-guard']) {
+    assert.equal(results.find(r => r.marker === m).status, 'applied');
+  }
+  const src = h.files.get(path.join(root, 'index.js'));
+  const code = src.split('\n').filter(l => !l.trim().startsWith('//')).join('\n');
+  assert.doesNotMatch(code, /await initSession\(|await validateCreds\(\)/); // Mellow's loader no longer runs
+  assert.match(code, /rfSession\.prepareSession\(process\.env\.SESSION_ID\)/);
+  assert.match(code, /sock\.ev\.on\("creds\.update", saveCreds\);\n  try \{ \(await import\("\.\/rf\/lib\/session-guard\.js"\)\)\.attachSessionGuard\(sock, state\)/);
+  // Re-applying without git strips each stamp back to the original line first.
+  h.patch.apply();
+  assert.equal(h.files.get(path.join(root, 'index.js')), src);
+  assert.equal((src.match(/RF-PATCH:session START/g) || []).length, 1);
 });
 
 test('an incompatible upstream anchor is reported', async () => {

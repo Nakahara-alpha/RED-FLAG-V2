@@ -123,6 +123,7 @@ const SECTIONS = [
   ]],
   ['⚙️', 'SYSTEM', [
     ['ping', 'ping', 'Latency + uptime', 'ping'],
+    ['session', 'session · session backup · session id', 'Session health, backups, your own RF~ session ID', 'session', ['sessionid', 'sid']],
     ['update', 'update', 'Pull the latest code from GitHub & restart', 'update', ['upgrade']],
     ['nexus', 'nexus <anything> · memory · reset', 'Your AI brain — talk naturally; sets reminders/deadlines/notes etc., fetches news & looks things up, and remembers', 'nexus remind me to call mum at 6pm', ['nx']],
     ['menu', 'menu · help <command>', 'This menu / per-command help', 'help pomo', ['help', 'rf']],

@@ -62,9 +62,40 @@ const WAKE_BLOCK = [
   `  // RF-PATCH:nexus-wake END`,
 ].join("\n");
 
+// Session guard (rf/lib/session-guard.js): replaces Mellow's fragile
+// initSession/validateCreds (one gist account, no retry, stale re-download over
+// a corrupt session, `npm stop` on any error) and watches each socket for
+// logout / replaced-connection / pairing. "replace" stamps keep the original
+// line in an RF-ORIGINAL comment so stripping restores it even without git.
+const SESSION_BLOCK = [
+  `    // RF-PATCH:session START`,
+  `    // RF-ORIGINAL:    await initSession(process.env.SESSION_ID);`,
+  `    const rfSession = await import("./rf/lib/session-guard.js");`,
+  `    const rfReady = await rfSession.prepareSession(process.env.SESSION_ID);`,
+  `    if (!rfReady.ok) await rfSession.waitAndExit(rfReady);`,
+  `    // RF-PATCH:session END`,
+].join("\n");
+
+const SESSION_VALIDATE_BLOCK = [
+  `    // RF-PATCH:session-validate START`,
+  `    // RF-ORIGINAL:    await validateCreds();`,
+  `    // validated by rf/lib/session-guard.js (pairing mode starts without creds)`,
+  `    // RF-PATCH:session-validate END`,
+].join("\n");
+
+const SESSION_GUARD_BLOCK = [
+  `  // RF-PATCH:session-guard START`,
+  `  try { (await import("./rf/lib/session-guard.js")).attachSessionGuard(sock, state); }`,
+  `  catch (e) { console.error("[RF-SESSION] guard not attached:", e.message); }`,
+  `  // RF-PATCH:session-guard END`,
+].join("\n");
+
 const PATCHES = [
   { marker: "RF-PATCH:hooks", file: "index.js", anchor: `if (connection === "open") {`, where: "after", block: HOOKS_BLOCK },
   { marker: "RF-PATCH:socket-health", file: "index.js", anchor: `    markOnlineOnConnect: process.env.ALWAYS_ONLINE === "true" || false,`, where: "after", block: SOCKET_HEALTH_BLOCK },
+  { marker: "RF-PATCH:session", file: "index.js", anchor: `    await initSession(process.env.SESSION_ID);`, where: "replace", block: SESSION_BLOCK },
+  { marker: "RF-PATCH:session-validate", file: "index.js", anchor: `    await validateCreds();`, where: "replace", block: SESSION_VALIDATE_BLOCK },
+  { marker: "RF-PATCH:session-guard", file: "index.js", anchor: `  sock.ev.on("creds.update", saveCreds);`, where: "after", block: SESSION_GUARD_BLOCK },
   { marker: "RF-PATCH:nexus-wake", file: "lib/handlers.js", anchor: `  if (usedPrefix) {`, where: "before", block: WAKE_BLOCK },
 ];
 
@@ -75,7 +106,11 @@ function write(rel, text) { fs.writeFileSync(path.join(ROOT, rel), text); }
 // re-apply with changed contents replaces it cleanly even without git.
 function strip(src, marker) {
   const re = new RegExp(`[ \\t]*// ${marker} START[\\s\\S]*?// ${marker} END[^\\n]*\\n?`, "g");
-  return src.replace(re, "");
+  // A "replace" stamp carries the line it replaced; put that line back.
+  return src.replace(re, (block) => {
+    const original = block.match(/\/\/ RF-ORIGINAL:(.*)\n/);
+    return original ? `${original[1]}\n` : "";
+  });
 }
 
 function applyOne(p) {
@@ -86,7 +121,9 @@ function applyOne(p) {
   const lineEnd = src.indexOf("\n", idx);
   const line = src.slice(lineStart, lineEnd === -1 ? src.length : lineEnd);
   let out;
-  if (p.where === "after") {
+  if (p.where === "replace") {
+    out = src.slice(0, lineStart) + p.block + src.slice(lineStart + line.length);
+  } else if (p.where === "after") {
     const cut = lineEnd === -1 ? src.length : lineEnd;
     out = src.slice(0, cut) + "\n" + p.block + src.slice(cut);
   } else {

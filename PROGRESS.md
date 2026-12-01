@@ -37,7 +37,7 @@ rewritten from scratch.
 - Host: **OptikLink** (Pterodactyl-style panel). `BOT_JS_FILE=setup.js` boots it;
   `setup.js` self-clones + force-syncs `origin/main` then launches `index.js`.
   `/home/container` persists; `config.env`, `session/`, `db/` are gitignored.
-- Login that WORKS today: `SESSION_ID=293237f899dc122e41ddc6fc1059c36b` (a bare
+- Login that WORKS today: `SESSION_ID=<redacted — kept in config.env only, never in this public repo>` (a bare
   GitHub gist id, Mellow-style, under the `DemmyJay-99` generator account) OR
   pairing code via `PAIRING_NUMBER`. Both work.
 
@@ -1240,3 +1240,11 @@ Deploy instructions: mellow-port/LAUNCHER-RECOVERY.md. NOT DEPLOYED: replace
 ## 2026-12-01 — .ytv by name
 
 - `plugins/rf-ytv.js` overrides stock `.ytv`: accepts a name (yt-search, ≤20 min) or any YouTube link; details card + video via Mellow `lib/yt.js` + `toVideo`; >64 MB as document. NEXUS hint routes video asks to `ytv`. Card code shared in `rf/lib/media-card.js`. Tests 63/63.
+
+## 2026-12-01 — Reliable sessions (session guard)
+
+- Stock Mellow `lib/session.js`: `npm stop` on any boot error, re-downloads stale gist creds over a corrupt session, idles after logout, one gist account, no retry.
+- `rf/lib/session-guard.js`, stamped by `rf/patch.mjs` (new "replace" mode with RF-ORIGINAL restore): local-first; full-folder snapshots (30 min, keep 3, known-good only) restored before SESSION_ID; SESSION_ID as `RF~` self-contained / gist id-URL any account (API + raw fallback, retries) / base64 creds; logged-out sessions retired + never re-imported; PAIRING_NUMBER pairing-code fallback; never npm stop (wait + exit 1); 4×440 in 10 min → 15-min stand-down.
+- `.session` / `.session backup` / `.session id` (fromMe only; sudo-blocked; NEXUS can't run it). `session-backups/` is 0700 + git-ignored.
+- Tests 77/77 incl. the patch on real upstream index.js; real-Baileys RF~ round trip and snapshot restore verified. Not live-tested. Deploy: `mellow-port/SESSION-UPDATE.md`.
+- Removed the live SESSION_ID from this file (it remains in git history — re-link to invalidate it).
