@@ -23,7 +23,7 @@ async function harness(over = {}) {
         runFfmpeg: async (buf, args) => { calls.push(['ffmpeg', args.slice(0, 2).join(' ')]); return Buffer.from(`trim:${buf}`); },
         toVoiceOpus: async (buf) => Buffer.from(`opus:${buf}`),
         videoToAnimatedWebp: async (buf, opts = {}) => { calls.push(['webp', JSON.parse(JSON.stringify(opts))]); return Buffer.from(`webp:${buf}`); },
-        imageToCroppedWebp: async (buf, crop, ext) => Buffer.from(`crop${crop}.${ext}:${buf}`),
+        imageToCroppedWebp: async (buf, crop, ext) => Buffer.from(`crop${JSON.stringify(crop)}.${ext}:${buf}`),
         hasAudioStream: async () => over.audible ?? true,
         stickerExif: () => Buffer.from('exif'),
         addWebpExif: (w) => Buffer.from(`${w}+exif`),
@@ -110,7 +110,7 @@ test('helpful replies for no reply, silent video without saved sound, clear/stat
 test('crop / position / length / start options reach the video, image and sound', async () => {
   const h = await harness();
   await h.run({ videoMessage: { tag: 'wide' } }, ['crop', 'right', '0:12', '6s']);
-  assert.deepEqual(h.calls.find(c => c[0] === 'webp')[1], { seconds: 6, start: 12, crop: 1 }); // picture starts at 0:12 too
+  assert.deepEqual(h.calls.find(c => c[0] === 'webp')[1], { seconds: 6, start: 12, crop: { x: 1, y: 0.5, zoom: 1 } }); // picture starts at 0:12 too
   assert.deepEqual(h.calls.find(c => c[0] === 'ffmpeg'), ['ffmpeg', '-ss 12']);               // and so does the sound
   assert.equal(h.relays[0].content.audioStickerMessage.audio.up, 'opus:trim:video:wide');
 
@@ -118,7 +118,7 @@ test('crop / position / length / start options reach the video, image and sound'
   await g.run({ audioMessage: { tag: 'vn', ptt: true } }, ['8s']);
   assert.match(g.replies[0], /up to 8s/);
   await g.run({ imageMessage: { tag: 'pic', mimetype: 'image/png' } }, ['crop', '30%']);
-  assert.equal(g.relays[0].content.audioStickerMessage.sticker.up, 'crop0.3.png:image:pic');
+  assert.equal(g.relays[0].content.audioStickerMessage.sticker.up, 'crop{"x":0.3,"y":0.3,"zoom":1}.png:image:pic');
   await g.run({ imageMessage: { tag: 'pic' } }, []);
   assert.equal(g.relays[1].content.audioStickerMessage.sticker.up, 'still:image:pic'); // default = whole image
 });
@@ -128,10 +128,19 @@ test('parseOptions reads any mix of options', async () => {
   const o = (...a) => JSON.parse(JSON.stringify(mod.parseOptions(a)));
   const base = { start: null, videoStart: null, soundStart: null, seconds: 15, crop: null, useSaved: false };
   assert.deepEqual(o(), base);
-  assert.deepEqual(o('crop'), { ...base, crop: 0.5 });
-  assert.deepEqual(o('left'), { ...base, crop: 0 });
-  assert.deepEqual(o('crop', 'bottom', '1:05', '20s', 'saved'), { ...base, start: 65, videoStart: 65, soundStart: 65, crop: 1, useSaved: true });
+  const c = (x, y, zoom = 1) => ({ x, y, zoom });
+  assert.deepEqual(o('crop'), { ...base, crop: c(0.5, 0.5) });
+  assert.deepEqual(o('left'), { ...base, crop: c(0, 0.5) });
+  assert.deepEqual(o('crop', 'bottom', '1:05', '20s', 'saved'), { ...base, start: 65, videoStart: 65, soundStart: 65, crop: c(0.5, 1), useSaved: true });
   assert.deepEqual(o('crop', '75%', 'fit'), base);
+  assert.deepEqual(o('fit', 'crop'), { ...base, crop: c(0.5, 0.5) }); // last of crop/fit wins
+  // Corners: "bottom left" (any order) = that quarter; a zoom overrides.
+  assert.deepEqual(o('crop', 'bottom', 'left'), { ...base, crop: c(0, 1, 2) });
+  assert.deepEqual(o('left', 'bottom'), { ...base, crop: c(0, 1, 2) });
+  assert.deepEqual(o('crop', 'top', 'right', '3x'), { ...base, crop: c(1, 0, 3) });
+  assert.deepEqual(o('crop', 'zoom', '2', '0:05'), { ...base, start: 5, videoStart: 5, soundStart: 5, crop: c(0.5, 0.5, 2) });
+  assert.deepEqual(o('crop', '30%', '80%'), { ...base, crop: c(0.3, 0.8) });
+  assert.deepEqual(o('crop', 'left', '1.5x'), { ...base, crop: c(0, 0.5, 1.5) });
   assert.equal(o('crop', '30%').start, null); // a percentage is never a start time
   // Picture and sound can be moved separately; a bare time moves whichever isn't set.
   assert.deepEqual(o('video', '0:12', 'sound', '1:05'), { ...base, videoStart: 12, soundStart: 65 });

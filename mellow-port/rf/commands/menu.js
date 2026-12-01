@@ -87,7 +87,7 @@ const SECTIONS = [
     ['nsticker', 'nsticker · n sticker (reply to image/video)', 'No-crop sticker (keeps the whole frame)', 'reply → nsticker', ['nstick', 'stickerfull', 'sfull', 'nocrop', 'n']],
     ['p', 'p <query> [count] [from <start>] · p sticker <query> [count] [from <start>]', 'Pinterest images or WhatsApp stickers', 'p sticker jjba 20 from 51', ['pinterest', 'pint']],
     ['gif', 'gif <query> [count] [from <start>] · gif sticker <query> [count] [from <start>]', 'Giphy GIFs (autoplay) or WhatsApp stickers', 'gif sticker cat 5 from 21', ['giphy']],
-    ['asticker', 'asticker (reply to video) · (reply to voice note, then sticker/image) · crop [left|right|top|bottom|30%] · 1:05 · video 0:12 · sound 1:05 · 8s', 'Sound sticker — plays audio when tapped', 'reply → asticker crop right video 0:12 sound 1:05 6s', ['astick', 'astik', 'soundsticker', 'ssticker']],
+    ['asticker', 'asticker (reply to video) · (reply to voice note, then sticker/image) · crop [bottom left|right|2x|30% 80%] · 1:05 · video 0:12 · sound 1:05 · 8s', 'Sound sticker — plays audio when tapped', 'reply → asticker crop right video 0:12 sound 1:05 6s', ['astick', 'astik', 'soundsticker', 'ssticker']],
     ['toimg', 'toimg (reply to sticker)', 'Sticker → image', 'reply → toimg'],
     ['qr', 'qr <text>', 'Generate a QR code', 'qr https://mysite.com'],
   ]],

@@ -4,7 +4,10 @@
 //   reply to a voice note / song       → saves that sound (first 15s)
 //   reply to a sticker / image / video → adds the saved sound to it
 //   options (any order, combine freely):
-//     crop | crop left/right/top/bottom/centre | crop 30%   square crop instead of bars
+//     crop | crop left/right/top/bottom/centre             square crop instead of bars
+//     crop bottom left                                       just that corner (auto 2x zoom)
+//     2x / 3x | zoom 2                                       zoom in tighter
+//     crop 30% 80%                                           exact spot: across, down
 //     fit                                                    whole frame, transparent bars (default)
 //     1:05                                                   start picture AND sound at 1:05
 //     video 0:12 / sound 1:05                                move just the picture / just the sound
@@ -46,9 +49,11 @@ const toSec = (t) => t.split(':').reduce((acc, n) => acc * 60 + Number(n), 0);
 export function parseOptions(args = []) {
   const o = { start: null, videoStart: null, soundStart: null, seconds: STICKER_SECONDS, crop: null, useSaved: false };
   let target = null; // 'video' | 'sound' — which start the next time belongs to
+  const crop = { on: false, x: 0.5, y: 0.5, zoom: null, wantZoom: false, pct: [], corner: { h: false, v: false } };
   for (const raw of args) {
     const t = String(raw).toLowerCase();
-    if (/^(video|pic|picture|clip|visual)$/.test(t)) target = 'video';
+    if (crop.wantZoom && /^\d+(\.\d+)?$/.test(t)) { crop.zoom = parseFloat(t); crop.wantZoom = false; }
+    else if (/^(video|pic|picture|clip|visual)$/.test(t)) target = 'video';
     else if (/^(sound|audio|song|music)$/.test(t)) target = 'sound';
     else if (/^(from|at|start)$/.test(t)) continue;
     else if (isTime(t)) {
@@ -58,12 +63,23 @@ export function parseOptions(args = []) {
       else o.start = sec;
       target = null;
     }
-    else if (/^(crop|fill|square|zoom)$/.test(t)) { if (o.crop == null) o.crop = 0.5; }
-    else if (t in CROP_AT) o.crop = CROP_AT[t];
-    else if (/^\d{1,3}%$/.test(t)) o.crop = Math.min(100, Number(t.slice(0, -1))) / 100;
-    else if (/^(fit|pad|nocrop|full)$/.test(t)) o.crop = null;
+    else if (/^(crop|fill|square)$/.test(t)) { crop.on = true; }
+    else if (t === 'left' || t === 'right') { crop.on = true; crop.x = t === 'left' ? 0 : 1; crop.corner.h = true; }
+    else if (t === 'top' || t === 'bottom') { crop.on = true; crop.y = t === 'top' ? 0 : 1; crop.corner.v = true; }
+    else if (/^(centre|center|middle)$/.test(t)) { crop.on = true; }
+    else if (/^\d{1,3}%$/.test(t)) { crop.on = true; crop.pct.push(Math.min(100, Number(t.slice(0, -1))) / 100); }
+    else if (/^(zoom|x)$/.test(t)) { crop.on = true; crop.wantZoom = true; }
+    else if (/^\d+(\.\d+)?x$/.test(t)) { crop.on = true; crop.zoom = parseFloat(t); }
+    else if (/^(fit|pad|nocrop|full)$/.test(t)) crop.on = false; // last of crop/fit wins
     else if (/^\d{1,2}(s|sec|secs)$/.test(t)) o.seconds = Math.min(STICKER_SECONDS, Math.max(1, parseInt(t, 10)));
     else if (t === 'saved') o.useSaved = true;
+  }
+  if (crop.on) {
+    if (crop.pct.length === 1) { crop.x = crop.pct[0]; crop.y = crop.pct[0]; }
+    if (crop.pct.length >= 2) { crop.x = crop.pct[0]; crop.y = crop.pct[1]; }
+    // Naming a corner ("bottom left") means that quarter, unless a zoom was given.
+    const zoom = crop.zoom ?? (crop.corner.h && crop.corner.v ? 2 : 1);
+    o.crop = { x: crop.x, y: crop.y, zoom: Math.min(8, Math.max(1, zoom)) };
   }
   if (o.videoStart == null) o.videoStart = o.start;
   if (o.soundStart == null) o.soundStart = o.start;
@@ -153,7 +169,8 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
     `• Reply to a *voice note or song* → saves that sound\n` +
     `• Then reply to a *sticker, image or video* → adds the saved sound\n\n` +
     `*Options* (mix freely):\n` +
-    `• *crop* — fill the square instead of bars · *crop left / right / top / bottom* · *crop 30%*\n` +
+    `• *crop* — fill the square instead of bars · *crop left / right / top / bottom*\n` +
+    `• *crop bottom left* — just that corner (a quarter) · *2x / 3x* — zoom in tighter · *crop 30% 80%* — exact spot (across, down)\n` +
     `• *1:05* — start picture + sound at 1:05 · *video 0:12* / *sound 1:05* — move just one\n` +
     `• *8s* — length (max ${STICKER_SECONDS}s)\n` +
     `• *saved* — use your saved sound on a video · *fit* — whole frame (default)\n\n` +

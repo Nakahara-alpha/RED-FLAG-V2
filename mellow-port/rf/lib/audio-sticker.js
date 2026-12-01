@@ -89,14 +89,22 @@ export const toVoiceOpus = (buffer, ext = 'mp4', seconds = STICKER_SECONDS, run 
 /**
  * The 512x512 framing filter.
  *   crop = null → whole frame, transparent padding (a landscape clip becomes a strip)
- *   crop = 0..1 → square crop; 0 = left/top, 0.5 = centre, 1 = right/bottom
- *                 (one number works for both landscape and portrait sources)
+ *   crop = { x, y, zoom } → square crop. x: 0 left … 1 right, y: 0 top … 1 bottom,
+ *          zoom 1 = the largest square that fits, 2 = half that side (a quarter), …
+ *   crop = number → same position on both axes (older form)
  */
+export function normCrop(crop) {
+  if (crop == null) return null;
+  const c = typeof crop === "number" ? { x: crop, y: crop, zoom: 1 } : crop;
+  const clamp = (v, lo, hi, d) => (Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Number(v))) : d);
+  return { x: clamp(c.x, 0, 1, 0.5), y: clamp(c.y, 0, 1, 0.5), zoom: clamp(c.zoom, 1, 8, 1) };
+}
 export function frameFilter(crop = null, fps = null) {
   const lead = fps ? `fps=${fps},` : "";
-  if (crop == null) return `${lead}scale=512:512:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000`;
-  const p = Math.min(1, Math.max(0, Number(crop) || 0)).toFixed(3);
-  return `${lead}crop=w=min(iw\\,ih):h=min(iw\\,ih):x=(iw-ow)*${p}:y=(ih-oh)*${p},scale=512:512,format=rgba`;
+  const c = normCrop(crop);
+  if (!c) return `${lead}scale=512:512:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000`;
+  const side = `min(iw\\,ih)/${c.zoom.toFixed(3)}`;
+  return `${lead}crop=w=${side}:h=${side}:x=(iw-ow)*${c.x.toFixed(3)}:y=(ih-oh)*${c.y.toFixed(3)},scale=512:512,format=rgba`;
 }
 
 /** Animated 512x512 WebP from a video, shrinking quality until it fits. */

@@ -1259,3 +1259,4 @@ Deploy instructions: mellow-port/LAUNCHER-RECOVERY.md. NOT DEPLOYED: replace
 ## 2026-12-01 — .vv broken after a WhatsApp update
 
 - Newer WhatsApp strips the media key from quoted view-once copies (and opened view-once media is deleted server-side), so `.vv` downloads failed. `rf/commands/viewonce.js`: `cacheViewOnceMedia` saves every incoming view-once photo/video/voice on arrival (rf/data/viewonce, 48 h, 300 MB, `VV_CACHE=0` off); `resolveViewOnceMedia` reveals cache → quote → Mellow store original (key revived from JSON/base64); clear failure reasons + `[RF-VV]` logs. Used by `.vv` and NEXUS open_viewonce. Real Baileys encrypt→store-JSON→decrypt verified. Tests 88/88.
+- `.asticker` crop is now 2-D: left/right and top/bottom independent; a corner ("bottom left") = that quarter (auto 2x); `2x`/`zoom 2` zoom; `crop 30% 80%` exact spot. Verified on a 4-colour clip with real ffmpeg.
