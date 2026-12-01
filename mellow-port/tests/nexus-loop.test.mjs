@@ -6,24 +6,34 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadModule } from './support.mjs';
+import { loadModule, makeWat, makeNextOccurrence } from './support.mjs';
 
 const noop = () => {};
 const list = () => [];
 
-async function loadNexus({ claudeComplete, env = {} }) {
-  const helperNames = ['wat', 'parseWhen', 'fmtDT', 'fetchBuffer', 'fetchJson', 'groupMeta', 'botIsAdmin', 'jidNum', 'mentionTag', 'ownerJid', 'PREFIX', 'quotedInfo', 'downloadQuoted', 'contentTypeOf', 'unwrapMessage', 'isViewOnce', 'resolvePhoneJid'];
+async function loadNexus({ claudeComplete, env = {}, fetchHeadlines = async () => [], queriesOver = {} }) {
+  const helperNames = ['reply', 'wat', 'parseWhen', 'fmtDT', 'fetchBuffer', 'fetchJson', 'groupMeta', 'botIsAdmin', 'jidNum', 'mentionTag', 'ownerJid', 'PREFIX', 'quotedInfo', 'downloadQuoted', 'contentTypeOf', 'unwrapMessage', 'isViewOnce', 'resolvePhoneJid'];
   const helpers = Object.fromEntries(helperNames.map((n) => [n, noop]));
-  Object.assign(helpers, { wat: () => ({ format: () => 'Tue 1 Dec 2026, 17:40', hour: () => 17, day: () => 2 }), PREFIX: () => '.', jidNum: (j) => String(j || '').split('@')[0] });
-  const queryNames = ['addReminder', 'addDeadline', 'addTimetable', 'addNote', 'addIdea', 'addTodo', 'addExpense', 'addBirthday', 'addReadLater', 'addTrackedAnime', 'addRecurring', 'addHabit', 'listDeadlines', 'listTodos', 'timetableForDay', 'listReminders', 'expensesSince', 'listTrackedAnime', 'activeSince', 'statsTrackingSince', 'ownerLastActivity', 'ownerActivityByChat', 'oldestCachedMsg', 'addNexusTurn', 'recentNexusTurns', 'trimNexusHistory', 'countNexusTurns', 'newNexusTurnsSince', 'getNexusSummary', 'setNexusSummary', 'searchCachedMsgs', 'addNexusMemory', 'listNexusMemory', 'addNexusTask', 'listNexusTasks', 'cancelNexusTask', 'listOwnerContacts', 'saveOwnerContact', 'deleteOwnerContact'];
-  const queries = Object.fromEntries(queryNames.map((n) => [n, /^(list|recent|newNexus|timetable|expenses|active|ownerA|search)/.test(n) ? list : noop]));
+  const realWat = makeWat();
+  Object.assign(helpers, {
+    wat: (ts) => Object.assign(realWat(ts), { format: () => 'Tue 1 Dec 2026, 17:40' }), PREFIX: () => '.', jidNum: (j) => String(j || '').split('@')[0],
+    fmtDT: (ts) => new Date(ts).toISOString().slice(0, 16), ownerJid: () => 'owner@s.whatsapp.net',
+    parseClockTime: (t) => { const m = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(String(t || '')); if (!m) return null; let hh = +m[1]; if (m[3]?.toLowerCase() === 'pm' && hh < 12) hh += 12; return { hh, mm: m[2] ? +m[2] : 0 }; },
+    parseDuration: (t) => { const m = /^(\d+)(h|m)$/i.exec(String(t || '')); return m ? +m[1] * (m[2].toLowerCase() === 'h' ? 3600000 : 60000) : null; },
+    parseWhen: () => null, fmtDuration: () => '',
+  });
+  const nextOccurrence = makeNextOccurrence(realWat);
+  const queryNames = ['addReminder', 'addDeadline', 'addTimetable', 'addNote', 'addIdea', 'addTodo', 'addExpense', 'addBirthday', 'addReadLater', 'addTrackedAnime', 'addRecurring', 'addHabit', 'listDeadlines', 'listTodos', 'timetableForDay', 'listReminders', 'expensesSince', 'listTrackedAnime', 'activeSince', 'statsTrackingSince', 'ownerLastActivity', 'ownerActivityByChat', 'oldestCachedMsg', 'addNexusTurn', 'recentNexusTurns', 'trimNexusHistory', 'countNexusTurns', 'newNexusTurnsSince', 'getNexusSummary', 'setNexusSummary', 'searchCachedMsgs', 'addNexusMemory', 'listNexusMemory', 'addNexusTask', 'listNexusTasks', 'cancelNexusTask', 'listOwnerContacts', 'saveOwnerContact', 'deleteOwnerContact', 'getNexusTask'];
+  const queries = { ...Object.fromEntries(queryNames.map((n) => [n, /^(list|recent|newNexus|timetable|expenses|active|ownerA|search)/.test(n) ? list : noop])), ...queriesOver };
   const logs = [];
   const mod = await loadModule('rf/services/nexus.js', {
     stubs: {
       '../lib/helpers.js': helpers,
       '../lib/sudo-guard.js': { sudoBlocked: () => false },
-      '../commands/productivity.js': { nextOccurrence: noop },
-      '../commands/news.js': { fetchHeadlines: async () => [] },
+      '../commands/productivity.js': { nextOccurrence },
+      './productivity.js': { nextOccurrence },
+      '../services/task-runner.js': { describeSchedule: () => 'daily' },
+      '../commands/news.js': { fetchHeadlines },
       '../commands/menu.js': { searchCommands: () => [{ name: 'ping', desc: 'Latency', usage: 'ping', example: 'ping' }], refreshRegistry: async () => [] },
       '../commands/viewonce.js': { sendViewOnceText: noop, quotedViewOnceText: noop, resolveViewOnceMedia: noop, revealFailureText: noop },
       '../lib/viewonce.js': { formatRevealedText: noop, mediaPayload: noop },
@@ -88,4 +98,89 @@ test('Claude: an account that rejects tool_choice still gets a text answer', asy
   const { mod } = await loadNexus({ claudeComplete, env: { NEXUS_ROUNDS: '3' } });
   const out = await mod.askNexus('x', { chatId: 'c@s.whatsapp.net' });
   assert.equal(out.text, 'Done thinking.');      // the late tool call on the final round is ignored
+});
+
+
+// ── smoother multi-tool flow ─────────────────────────────────────────────────
+const say = (text) => ({ content: [{ type: 'text', text }] });
+const uses = (...calls) => ({ content: calls.map(([name, input], i) => ({ type: 'tool_use', id: `u${i}${name}${JSON.stringify(input)}`, name, input })) });
+function scripted(...turns) {
+  let i = 0;
+  return async () => turns[Math.min(i++, turns.length - 1)];
+}
+
+test('independent lookups in one round run in parallel; a repeated lookup is answered from the first result', async () => {
+  let active = 0, maxActive = 0;
+  const fetched = [];
+  const fetchHeadlines = async (topic) => {
+    fetched.push(topic); active++; maxActive = Math.max(maxActive, active);
+    for (let i = 0; i < 5; i++) await null; // yield so a parallel call can start
+    active--;
+    return [{ title: `${topic} headline`, source: 'x' }];
+  };
+  const { mod } = await loadNexus({
+    fetchHeadlines,
+    claudeComplete: scripted(uses(['get_news', { topic: 'tech' }], ['get_news', { topic: 'sports' }]), uses(['get_news', { topic: 'tech' }]), say('Here you go.')),
+  });
+  const out = await mod.askNexus('news?', { chatId: 'c@s.whatsapp.net' });
+  assert.equal(out.text, 'Here you go.');
+  assert.equal(maxActive, 2);                             // both ran at once
+  assert.deepEqual(JSON.parse(JSON.stringify(fetched)), ['tech', 'sports']); // the repeat didn't fetch again
+});
+
+test('send_update posts a short progress line (repeat refused, max 2); autopilot can only look things up', async () => {
+  const sent = [];
+  const sock = { user: { id: 'owner@s.whatsapp.net' }, sendMessage: async (jid, c) => { sent.push([jid, c.text]); } };
+  const { mod } = await loadNexus({
+    claudeComplete: scripted(uses(['send_update', { text: 'got the news, making stickers' }]), uses(['send_update', { text: 'got the news, making stickers' }]), say('All done.')),
+  });
+  const out = await mod.askNexus('big job', { chatId: 'c@s.whatsapp.net', sock, progress: {} });
+  assert.equal(out.text, 'All done.');
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), [['c@s.whatsapp.net', '⚡ got the news, making stickers']]);
+
+  const auto = await loadNexus({ claudeComplete: async () => say('x') });
+  const ctx = { chatId: 'nexus-autopilot', autonomous: true, sock };
+  assert.match((await auto.mod.getTool('send_update').run({ text: 'hi' }, ctx)).error, /autopilot/);
+  assert.ok(auto.mod.AUTONOMOUS_TOOLS.has('get_news'));
+  assert.ok(!auto.mod.AUTONOMOUS_TOOLS.has('run_command') && !auto.mod.AUTONOMOUS_TOOLS.has('send_message'));
+});
+
+test('autopilot turns are refused anything but read-only tools (without a freedom guard)', async () => {
+  let toolResults = null;
+  let n = 0;
+  const claudeComplete = async (messages) => {
+    n++;
+    if (n === 1) return uses(['send_message', { to: '+2348000000000', text: 'hi' }], ['get_news', {}]);
+    toolResults = JSON.parse(JSON.stringify(messages.at(-1).content));
+    return say('SKIP');
+  };
+  const { mod } = await loadNexus({ claudeComplete, fetchHeadlines: async () => [{ title: 't', source: 's' }] });
+  const out = await mod.askNexus('[AUTOPILOT CHECK-IN]', { chatId: 'owner@s.whatsapp.net', historyId: 'nexus-autopilot', autonomous: true, speaker: { role: 'owner' } });
+  assert.equal(out.text, 'SKIP');
+  const byTool = Object.fromEntries(toolResults.map((r) => [r.tool_use_id.replace(/^u\d/, '').replace(/\{.*$/, ''), r.content]));
+  assert.match(byTool.send_message, /not on autopilot/);
+  assert.match(byTool.get_news, /"ok":true/);
+
+  // With a guard (freedom level), the guard decides.
+  let seenGuard = [];
+  const guarded = await loadNexus({ claudeComplete: scripted(uses(['add_todo', { task: 'x' }]), say('done')) });
+  await guarded.mod.askNexus('[AUTOPILOT]', { chatId: 'owner@s.whatsapp.net', autonomous: true, speaker: { role: 'owner' },
+    toolGuard: (name) => { seenGuard.push(name); return 'nope from guard'; } });
+  assert.deepEqual(JSON.parse(JSON.stringify(seenGuard)), ['add_todo']);
+});
+
+test('schedule_action can repeat and can run a bot command directly', async () => {
+  const added = [];
+  const { mod } = await loadNexus({
+    claudeComplete: async () => say('x'),
+    queriesOver: { addNexusTask: (chat, at, instr, by, opts) => { added.push({ chat, instr, by, ...opts }); return 41; } },
+  });
+  const tool = mod.getTool('schedule_action');
+  const r = await tool.run({ instruction: 'post the airing list', repeat: 'daily 9am', command: '.airing' }, { chatId: 'anime@g.us', speaker: { role: 'owner' } });
+  assert.equal(r.ok, true);
+  assert.match(r.summary, /scheduled #41 daily at 09:00 \(first .*\): run "\.airing"/);
+  assert.deepEqual(JSON.parse(JSON.stringify(added[0])), { chat: 'anime@g.us', instr: 'airing', by: 'owner', kind: 'command', schedule: { type: 'daily', hh: 9, mm: 0 }, label: 'daily at 09:00' });
+  assert.match((await tool.run({ instruction: 'x', repeat: 'every 10m' }, { chatId: 'c' })).error, /too often — minimum 1 hour/);
+  assert.match((await tool.run({ instruction: 'x', repeat: 'daily 9am', command: 'session' }, { chatId: 'c' })).error, /can't be scheduled/);
+  assert.match((await tool.run({ instruction: 'x', repeat: 'sometimes' }, { chatId: 'c' })).error, /couldn't read repeat/);
 });

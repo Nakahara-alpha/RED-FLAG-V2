@@ -15,7 +15,6 @@ import {
   listMonitors, updateMonitor,
   listBirthdays,
   dueAnime, bumpAnimeNext,
-  dueNexusTasks, markNexusTask,
 } from '../db/queries.js';
 import { nextOccurrence } from '../commands/productivity.js';
 import { resolveMentions } from '../commands/nexus.js';
@@ -101,6 +100,7 @@ async function tick() {
     try { await flushBootNotes(); } catch (e) { console.error('[RF] boot-notes:', e); }
     try { await fireScheduledMessages(now); } catch (e) { console.error('[RF] sched-msgs:', e); }
     try { await fireNexusTasks(now); } catch (e) { console.error('[RF] nexus-tasks:', e); }
+    fireAutopilot(now); // runs in the background — an AI check-in must not hold up reminders
     try { await fireReminders(now); } catch (e) { console.error('[RF] reminders:', e); }
     try { await fireDeadlineReminders(now); } catch (e) { console.error('[RF] deadline-reminders:', e); }
     try { await fireHabits(now); } catch (e) { console.error('[RF] habits:', e); }
@@ -268,32 +268,22 @@ async function fireScheduledMessages(now) {
   }
 }
 
-// ── NEXUS scheduled actions (NEXUS sets these itself via schedule_action) ────
-// At fire time NEXUS is woken with the instruction and runs a REAL turn: it can
-// post here, run commands, tag people, DM him — then its final text goes out as
-// the message. Marked fired BEFORE the turn (at-most-once: never double-post a
-// command output if a later step fails).
+// ── NEXUS autopilot (rf/services/autopilot.js) ──────────────────────────────
+let autopilotRunning = false;
+function fireAutopilot(now) {
+  if (autopilotRunning) return;
+  autopilotRunning = true;
+  import('./autopilot.js')
+    .then(({ runAutopilot }) => runAutopilot(sock, now))
+    .catch((e) => console.error('[RF] autopilot:', e.message))
+    .finally(() => { autopilotRunning = false; });
+}
+
+// ── scheduled tasks: NEXUS actions + direct command runs (.task, schedule_action) ──
+// See rf/services/task-runner.js: one-shots and repeats, 'nexus' or 'command'.
 async function fireNexusTasks(now) {
-  for (const t of dueNexusTasks(now)) {
-    markNexusTask(t.id, 'fired');
-    try {
-      const { askNexus } = await import('./nexus.js');
-      const isGroup = t.chat_id.endsWith('@g.us');
-      const prompt = `[SCHEDULED ACTION firing now (${fmtDT(now)}) — there is no new message from the owner; you set this earlier and it is time. Carry it out with your tools (run_command posts anything the bot can do; send_message texts any number for real). Your FINAL TEXT below is posted to the chat as your message — make it exactly what should appear there; if a tool already posted everything, make it one short line.]\nTask: ${t.instruction}`;
-      const { text } = await askNexus(prompt, {
-        sock, chatId: t.chat_id, isGroup, scheduled: true,
-        // Carry WHO created it: an owner-scheduled task may use owner-only tools;
-        // a member's task stays member-scoped when it fires.
-        speaker: { jid: null, name: 'scheduled action', role: (t.created_by === 'owner' || !t.created_by) ? 'owner' : 'member' },
-      });
-      if (text && !text.startsWith('🤔')) {
-        const mentions = await resolveMentions(sock, t.chat_id, text).catch(() => []);
-        await sock.sendMessage(t.chat_id, { text, ...(mentions.length ? { mentions } : {}) });
-      }
-    } catch (e) {
-      console.error(`[RF] nexus-task #${t.id} failed:`, e.message);
-    }
-  }
+  const { fireDueTasks } = await import('./task-runner.js');
+  await fireDueTasks(sock, now);
 }
 
 async function fireReminders(now) {

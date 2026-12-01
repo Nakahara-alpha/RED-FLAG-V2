@@ -60,6 +60,7 @@ const SECTIONS = [
     ['pomo', 'pomo [work] [break] [cycles] · stop/status', 'Pomodoro timer, DMs each phase', 'pomo 50 10 4', ['pomodoro']],
     ['every', 'every 1h|day 9pm|monday 8am <text>', 'Recurring reminder (WAT)', 'every monday 8am gym'],
     ['recurring', 'recurring', 'List recurring reminders', 'recurring'],
+    ['task', 'task daily 9am <command> · task monday 8am … · task every 2h … · task at 18:30 … · task daily 8am ask <instruction> · task list · task stop <id>', 'Schedule any command (or NEXUS) here, once or on repeat', 'task daily 9am airing', ['tasks', 'cron']],
     ['remind', 'remind <duration> <text>', 'One-shot reminder', 'remind 2h call mum'],
     ['remindme', 'remindme <duration> (reply)', 'Resend a replied msg later', 'reply → remindme 3h'],
     ['schedule', 'schedule <when> | <message>', 'Send a msg to THIS chat later', 'schedule 18:30 | standup!'],
@@ -104,7 +105,7 @@ const SECTIONS = [
     ['spent', 'spent <amount> <category>', 'Log an expense', 'spent 1500 food'],
     ['expenses', 'expenses [day|week|month]', 'Spending summary', 'expenses month'],
     ['habit', 'habit add <interval> <text>', 'Recurring nudges', 'habit add 2h drink water', ['habits']],
-    ['airing', 'airing', "Today's full anime schedule", 'airing'],
+    ['airing', 'airing [all] · airing daily 9am [all] · airing daily off', "Today's anime schedule — or drop it in this chat daily", 'airing daily 9am'],
     ['anime', 'anime <title>', 'Airing dates & info for any anime', 'anime dandadan', ['airdate']],
     ['track', 'track add <title>', 'Follow an anime → DM on every episode', 'track add one piece', ['follow']],
     ['news', 'news [topic]', 'Top headlines, or a topic search', 'news nigeria economy', ['headlines']],
@@ -128,7 +129,7 @@ const SECTIONS = [
     ['ping', 'ping', 'Latency + uptime', 'ping'],
     ['session', 'session · session backup · session id', 'Session health, backups, your own RF~ session ID', 'session', ['sessionid', 'sid']],
     ['update', 'update', 'Pull the latest code from GitHub & restart', 'update', ['upgrade']],
-    ['nexus', 'nexus <anything> · memory · reset', 'Your AI brain — talk naturally; sets reminders/deadlines/notes etc., fetches news & looks things up, and remembers', 'nexus remind me to call mum at 6pm', ['nx']],
+    ['nexus', 'nexus <anything> · memory · reset · auto on|off|now|freedom watch|free|full|every 2h|quiet 23-8|orders add <text>', 'Your AI brain — talk naturally; it acts with its tools, remembers, schedules, and on autopilot checks in on you with free will', 'nexus auto on', ['nx']],
     ['menu', 'menu · help <command>', 'This menu / per-command help', 'help pomo', ['help', 'rf']],
   ]],
 ];
@@ -144,10 +145,10 @@ export { SECTIONS, HIDDEN_FROM_MENU };
 // Menu-only wording where the help text needs to stay more descriptive.
 const MENU_DESC = new Map([
   ['antidelete', 'Resend deleted msgs to your DM (per chat)'],
-  ['airing', "Today's anime schedule"],
+  ['airing', "Today's anime list · airing daily 9am = every day here"],
   ['everyone', 'Mention all members'],
   ['track', 'Flag an anime in airing/digest'],
-  ['nexus', 'Your AI assistant — just talk to it (or say "nexus …")'],
+  ['nexus', 'Your AI assistant — talk to it · nexus auto = autopilot with free will'],
 ]);
 
 // name/alias → help entry

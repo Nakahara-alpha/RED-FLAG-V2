@@ -268,6 +268,8 @@ CREATE TABLE IF NOT EXISTS nexus_tasks (
   created_by  TEXT NOT NULL DEFAULT 'owner',     -- 'owner' | 'sudo' | 'member'
   created_at  INTEGER NOT NULL,
   fired_at    INTEGER
+  -- added by migrations (rf/db/queries.js): kind ('nexus' | 'command'),
+  -- schedule (JSON: daily / weekly / interval, NULL = one-shot), label
 );
 CREATE INDEX IF NOT EXISTS idx_nexus_tasks_due ON nexus_tasks(status, run_at);
 

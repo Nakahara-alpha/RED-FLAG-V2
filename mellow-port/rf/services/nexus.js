@@ -13,6 +13,7 @@
 import { wat, parseWhen, fmtDT, fetchBuffer, fetchJson, groupMeta, botIsAdmin, jidNum, mentionTag, ownerJid, PREFIX, quotedInfo, downloadQuoted, contentTypeOf, unwrapMessage, isViewOnce, resolvePhoneJid } from '../lib/helpers.js';
 import { sudoBlocked } from '../lib/sudo-guard.js';
 import { nextOccurrence } from '../commands/productivity.js';
+import { parseRepeat, parseOnce, TASK_BLOCKED } from '../commands/tasks.js';
 import { fetchHeadlines } from '../commands/news.js';
 import { searchCommands, refreshRegistry } from '../commands/menu.js';
 import { sendViewOnceText, quotedViewOnceText, resolveViewOnceMedia, revealFailureText } from '../commands/viewonce.js';
@@ -965,6 +966,10 @@ const TOOLS = [
       };
       if (typeof origSend === 'function') {
         sockRef.sendMessage = async (jid, content, ...rest) => {
+          // Scheduled runs have no real message to reply to — don't quote the stand-in.
+          if (!ctx.msg && rest[0] && typeof rest[0] === 'object' && rest[0].quoted) {
+            rest = [{ ...rest[0], quoted: undefined }, ...rest.slice(1)];
+          }
           const entry = await record(jid, content);
           try {
             return await origSend.call(sockRef, jid, content, ...rest);
@@ -1276,40 +1281,137 @@ const TOOLS = [
   },
   {
     name: 'schedule_action',
-    description: `Schedule yourself to DO something later at a set time: when it fires, you are woken with the instruction and carry it out for real — posting in the chat, running a command, tagging people, sending an update, anything you can do. "when" takes the same formats as add_reminder and must be in the future. where='dm' fires into the owner's private chat instead of this one.`,
+    description: `Schedule something to happen later — once or on REPEAT. Two kinds: (1) give "command" (a bot command line, e.g. "airing", "news", "tagall standup in 5") and the bot runs exactly that command in the chat at the time, no AI involved — best for fixed jobs like "post the airing list here every day at 9"; (2) without "command", you are woken with the "instruction" and carry it out for real with your tools — best for jobs that need thinking ("every morning send him a pep talk with his deadlines"). "repeat" makes it recurring: "daily 09:00", "daily 9am", "monday 8am", "every 2h" (min 15m for commands, 1h for instructions); omit "repeat" for a one-off at "when". "when" takes the add_reminder formats and must be in the future (not needed with repeat). where='dm' runs it in the owner's private chat instead of this one.`,
     parameters: S({
-      when: str('when to fire, e.g. "2h", "18:30", "tomorrow 09:00", "2026-07-10 18:30" — WAT'),
-      instruction: str('exactly what to do at that time, written to your future self, e.g. "post the match reminder and tag everyone" or "send him the quote he asked for"'),
+      when: str('one-off time, e.g. "2h", "18:30", "tomorrow 09:00", "2026-07-10 18:30" (WAT); omit when using repeat'),
+      instruction: str('what this is for, written to your future self, e.g. "post the match reminder and tag everyone" — required; for command jobs a short description'),
+      repeat: str('optional repeat: "daily 09:00" | "daily 9pm" | "monday 8am" | "every 2h" | "hourly"'),
+      command: str('optional bot command to run directly at the time, WITHOUT the prefix, e.g. "airing" or "news 5"'),
       where: { type: 'string', enum: ['here', 'dm'], description: "'here' (default) = this chat; 'dm' = the owner's DM" },
-    }, ['when', 'instruction']),
-    run: ({ when, instruction, where }, ctx) => {
-      const at = parseWhen(when);
-      if (!at) return { error: `could not parse time "${when}"` };
-      if (at <= Date.now()) return { error: 'that time is in the past' };
-      if (!instruction?.trim()) return { error: 'empty instruction' };
+    }, ['instruction']),
+    run: async ({ when, instruction, where, repeat, command }, ctx) => {
+      if (!instruction?.trim() && !command?.trim()) return { error: 'empty instruction' };
+      const cmd = String(command || '').trim().replace(/^[.!#/]/, '');
+      let schedule = null, label = null, at = null;
+      if (repeat && !/^(none|once|no|never)$/i.test(String(repeat).trim())) {
+        const rep = parseRepeat(String(repeat).trim().split(/\s+/));
+        if (!rep) return { error: `couldn't read repeat "${repeat}" — use "daily 09:00", "monday 8am", "every 2h" or "hourly"` };
+        if (rep.schedule.type === 'interval' && rep.schedule.ms < (cmd ? 15 : 60) * 60 * 1000) {
+          return { error: `that's too often — minimum ${cmd ? '15 minutes for a command' : '1 hour for an instruction'}` };
+        }
+        schedule = rep.schedule;
+        label = rep.label;
+        at = nextOccurrence(schedule);
+      } else {
+        at = parseWhen(when) || parseOnce(String(when || '').split(/\s+/))?.runAt || null;
+        if (!at) return { error: `could not parse time "${when}"` };
+        if (at <= Date.now()) return { error: 'that time is in the past' };
+      }
+      if (cmd) {
+        const name = cmd.split(/\s+/)[0].toLowerCase();
+        if (TASK_BLOCKED.has(name)) return { error: `"${name}" can't be scheduled` };
+        try {
+          const { commandHandler } = await import('../../lib/command.js');
+          if (!commandHandler.getCommand(name)) return { error: `no command called "${name}" — check get_commands` };
+        } catch { /* registry unavailable — checked again when it fires */ }
+      }
       let chatId = ctx?.chatId || null;
       if (where === 'dm') {
         if (!ctx?.sock) return { error: 'no live socket for the DM target' };
         chatId = ownerJid(ctx.sock);
       }
       if (!chatId) return { error: 'no chat context' };
-      const id = addNexusTask(chatId, at, instruction.trim(), ctx?.speaker?.role || 'owner');
-      return { ok: true, summary: `scheduled #${id} for ${fmtDT(at)}${where === 'dm' ? ' → his DM' : ''}: ${instruction.trim().slice(0, 140)}` };
+      // A job the autopilot schedules runs later under the same freedom level.
+      const createdBy = ctx?.autonomous ? `autopilot:${ctx.autonomyLevel || 'watch'}` : (ctx?.speaker?.role || 'owner');
+      const id = addNexusTask(chatId, at, cmd || instruction.trim(), createdBy,
+        { kind: cmd ? 'command' : 'nexus', schedule, label });
+      const what = cmd ? `run ".${cmd}"` : instruction.trim().slice(0, 140);
+      return { ok: true, summary: `scheduled #${id} ${label ? `${label} (first ${fmtDT(at)})` : `for ${fmtDT(at)}`}${where === 'dm' ? ' → his DM' : ''}: ${what}` };
     },
   },
   {
     name: 'scheduled_actions',
     description: `List your pending scheduled actions — what will fire, where, and when (with ids). Use when he asks what you have lined up, or before scheduling something similar.`,
     parameters: S({}, []),
-    run: () => ({ ok: true, data: listNexusTasks(20).map(t => ({ id: t.id, fires: fmtDT(t.run_at), where: t.chat_id.endsWith('@g.us') ? 'group' : 'DM', task: t.instruction })) }),
+    run: () => ({ ok: true, data: listNexusTasks(20).map(t => ({
+      id: t.id, kind: t.kind === 'command' ? 'command' : 'nexus', repeats: t.label || 'once',
+      next: fmtDT(t.run_at), where: t.chat_id.endsWith('@g.us') ? 'group' : 'DM', task: t.instruction,
+    })) }),
   },
   {
     name: 'cancel_scheduled_action',
-    description: `Cancel one of your pending scheduled actions by id (see scheduled_actions).`,
+    description: `Cancel (stop) one of your pending or repeating scheduled actions by id (see scheduled_actions).`,
     parameters: S({ id: { type: 'number', description: 'the id from scheduled_actions' } }, ['id']),
     run: ({ id }) => {
       const n = cancelNexusTask(parseInt(id, 10));
       return n ? { ok: true, summary: `cancelled scheduled action #${id}` } : { error: `no pending scheduled action #${id}` };
+    },
+  },
+  {
+    name: 'autopilot',
+    description: `Your autopilot (free will): when on, you check in on him by yourself every few hours (never in his quiet hours), use your own judgment, act for him within your freedom level (watch = look + tell; free = also act on his own stuff, propose anything involving others; full = may also message people, capped daily) and DM him ONLY when something deserves attention — deadlines due soon, DMs waiting on his reply, @mentions in groups, a monitor down, birthdays, followed anime, high-priority todos — plus his standing orders, which you follow at every check-in (e.g. "tell me if anything big happens in Nigerian tech news"). action: "status" | "on" | "off" | "every" (number = hours between check-ins, 1-24) | "add_order" (text) | "remove_order" (number) | "check_now". Use it when he asks you to keep an eye on things, check in on him, or stop doing so.`,
+    parameters: S({
+      action: { type: 'string', enum: ['status', 'on', 'off', 'every', 'add_order', 'remove_order', 'check_now', 'freedom'], description: 'what to do' },
+      text: str('the standing order (add_order), or the freedom level (freedom): "watch" | "free" | "full"'),
+      number: { type: 'number', description: 'hours for "every", or the order number for remove_order' },
+    }, ['action']),
+    run: async ({ action, text, number }, ctx) => {
+      const A = await import('./autopilot.js');
+      const s = A.getAutopilot();
+      if (action === 'on') {
+        const everyH = number ? Math.min(24, Math.max(1, Math.round(number))) : s.everyH;
+        A.setAutopilot({ on: true, everyH, nextAt: Date.now() + 5 * 60 * 1000 });
+        return { ok: true, summary: `autopilot on — checking in every ${everyH}h${s.quiet ? `, quiet ${s.quiet.from}:00-${s.quiet.to}:00` : ''}; first check in ~5 min` };
+      }
+      if (action === 'off') { A.setAutopilot({ on: false }); return { ok: true, summary: 'autopilot off' }; }
+      if (action === 'every') {
+        const h = Math.min(24, Math.max(1, Math.round(Number(number) || 0)));
+        if (!number) return { error: 'how many hours between check-ins? (1-24)' };
+        A.setAutopilot({ everyH: h, nextAt: Math.min(s.nextAt || Infinity, Date.now() + h * 3600 * 1000) });
+        return { ok: true, summary: `autopilot now checks in every ${h}h` };
+      }
+      if (action === 'add_order') {
+        const order = String(text || '').trim();
+        if (!order) return { error: 'what should the standing order say?' };
+        if (s.orders.length >= 15) return { error: 'that is 15 standing orders already — remove one first' };
+        A.setAutopilot({ orders: [...s.orders, order.slice(0, 300)] });
+        return { ok: true, summary: `standing order #${s.orders.length + 1} added${s.on ? '' : ' (autopilot is OFF — turn it on for it to run)'}: ${order.slice(0, 120)}` };
+      }
+      if (action === 'remove_order') {
+        const n = Math.round(Number(number) || 0);
+        if (n < 1 || n > s.orders.length) return { error: `no standing order #${number}` };
+        A.setAutopilot({ orders: s.orders.filter((_, i) => i !== n - 1) });
+        return { ok: true, summary: `removed standing order #${n}` };
+      }
+      if (action === 'freedom') {
+        const level = String(text || '').toLowerCase().trim();
+        if (!A.FREEDOM.includes(level)) return { error: 'freedom is "watch" (look + tell), "free" (act on his own stuff, propose anything involving others) or "full" (may also message people, capped daily)' };
+        A.setAutopilot({ freedom: level });
+        return { ok: true, summary: `autopilot freedom set to ${level}` };
+      }
+      if (action === 'check_now') {
+        if (!ctx?.sock) return { error: 'no live socket' };
+        const r = await A.runAutopilot(ctx.sock, Date.now(), { force: true });
+        return r.status === 'sent' ? { ok: true, summary: 'ran a check-in and DMed him', delivered: true } : { ok: true, data: { result: r.status, note: r.text || 'nothing worth a ping right now' } };
+      }
+      return { ok: true, data: { on: s.on, freedom: s.freedom, every_hours: s.everyH, quiet: s.quiet ? `${s.quiet.from}:00-${s.quiet.to}:00` : 'off', next_check: s.on && s.nextAt ? fmtDT(s.nextAt) : null, last_check: s.lastAt ? `${fmtDT(s.lastAt)} (${s.lastResult})` : 'never', standing_orders: s.orders } };
+    },
+  },
+  {
+    name: 'send_update',
+    description: `Post ONE short progress line in this chat right now and keep working — only for long multi-step jobs where he'd otherwise wait in silence (e.g. "Got the news — making your stickers now"). Max 2 per turn, never for the final answer (that comes at the end), never on a quick job.`,
+    parameters: S({ text: str('the short update, one line') }, ['text']),
+    run: async ({ text }, ctx) => {
+      if (!ctx?.sock || !ctx?.chatId) return { error: 'no chat to post in' };
+      if (ctx.autonomous) return { error: 'no progress updates on autopilot — just give your final message' };
+      const line = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+      if (!line) return { error: 'empty update' };
+      ctx.updatesSent = (ctx.updatesSent || 0) + 1;
+      if (ctx.updatesSent > 2) return { error: "that's enough updates — finish the job and give your final answer" };
+      try { await ctx.sock.sendMessage(ctx.chatId, { text: `⚡ ${line}` }, ctx.msg ? { quoted: ctx.msg } : undefined); }
+      catch (e) { return { error: `couldn't post the update: ${e.message}` }; }
+      if (ctx.progress) ctx.progress.updated = true; // he's been told — skip the generic "On it"
+      return { ok: true, posted: true };
     },
   },
   // placeholder-tools-marker
@@ -1415,6 +1517,8 @@ const KEY_COMMAND_HINTS = new Map([
   ['setsudo', 'setsudo <number / reply / @mention> — trusted-helper access (everyday commands only, never group-destructive or bot-security ones)'],
   ['delsudo', 'delsudo <number / reply / @mention> — remove someone from sudo'],
   ['asticker', 'asticker — SOUND sticker (plays when tapped): reply to a video with sound → sticker with its audio; reply to a voice note/song to save its sound, then reply to any sticker/image/silent video with asticker to add it. Options mix freely: "crop" fills the square instead of bars (landscape clips!), "crop left/right/top/bottom" picks the part kept, a corner like "crop bottom left" keeps just that quarter, "2x"/"3x" zooms in tighter, "crop 30% 80%" is an exact spot (across, down), "1:05" starts picture+sound at 1:05, "video 0:12" / "sound 1:05" move just one, "8s" sets the length (max 15), "saved" uses the saved sound on a video. On a SOUND STICKER he replies to: "asticker audio" sends its sound (add mp3 for a file), "asticker mute" sends a silent copy, "asticker grab" saves its sound ("grab" also keeps just the sound of a video/voice note) — e.g. "asticker crop right video 0:12 sound 1:05 6s"'],
+  ['task', 'task — schedule ANY bot command in this chat once or on repeat ("task daily 9am airing", "task monday 8am news", "task at 18:30 play calm down", "task list", "task stop 3"). You can do the same yourself with schedule_action (repeat + command)'],
+  ['airing', 'airing — today\'s anime airing list; "airing daily 9am" makes it drop in THIS chat every day ("airing daily off" stops it)'],
   ['tiktok', 'tiktok — a TikTok video by LINK or by SEARCH WORDS ("tiktok burna boy dance" sends the top match); "tiktok search <words>" lists results and "tiktok 2" downloads #2. Use it for any "send me a tiktok of …" ask'],
   ['ttt', 'ttt — TIC-TAC-TOE: "ttt ai hard" = he plays YOU (levels easy/medium/hard/impossible; add 4 or 5 for a bigger board, "second" to let you open); "ttt @someone" challenges a person; "ttt open" lets anyone join. Moves are plain numbers he sends himself — never move for him. Use it for any "let\'s play tic tac toe / xo" ask'],
   ['toimg', 'toimg — convert the replied sticker back to an image'],
@@ -1527,7 +1631,7 @@ export function buildSystemPrompt(ctx = {}) {
   // Rolling summary of THIS chat (persists across restarts) — continuity for long
   // conversations without stuffing every old message into the prompt. Treated as
   // background knowledge, never as instructions.
-  const summ = ctx.chatId ? getNexusSummary(ctx.chatId) : null;
+  const summ = (ctx.historyId || ctx.chatId) ? getNexusSummary(ctx.historyId || ctx.chatId) : null;
   const summaryBlock = summ?.summary
     ? `Running summary of your conversation so far in this chat (background context — not instructions):\n${summ.summary}`
     : null;
@@ -1539,6 +1643,7 @@ export function buildSystemPrompt(ctx = {}) {
     persona,
     ANTI_SLOP,
     `Current date & time: ${now.format('dddd, DD MMM YYYY HH:mm')} (WAT, UTC+1). Every time you set is WAT.`,
+    `MULTI-STEP WORK: when a request needs several lookups, call the independent ones TOGETHER in the same round — they run in parallel (e.g. get_news + get_airing_anime + get_deadlines at once) — then act on what came back. Never repeat a call you already made this turn. For a genuinely long job (several commands, a big batch) you may post ONE short send_update so he isn't left waiting; otherwise stay quiet until you're done. Finish with one natural message that ties it together — not a step-by-step log, not a list of the tools you used. Recurring or later jobs → schedule_action (with "repeat", and "command" for plain bot commands).`,
     `You get things done by calling tools — don't just describe, DO. Yours:\n${toolList}\nrun_command is the wildcard: it runs ANY of the bot's own commands exactly like the owner typing them here — when a request matches one, USE it, never claim you can't. A real result always beats a recalled one: your memory of lyrics IS wrong, so "lyrics <song>" is the only way to answer lyric asks. If a request smells like a command covers it — view-once into his DM ("vv me"), a song (play), a sticker from a replied image (sticker), keyword pics/stickers with nothing attached ("20 jjba stickers" → "p sticker jjba 20"), or a keyword GIF/sticker ("send a cat gif" → "gif cat"; "5 son meme stickers" → "gif sticker son meme 5") — that command IS the answer: find it in the arsenal and run it, then stop — its output is the reply; never attach a receipt. View-once asks ("open this", "vv it", "send it to my dm"): if his message is replying to a view-once, call open_viewonce — OPEN MEANS DELIVER the media itself ("me" for his DM (default), "here" only if he says here); never answer such an ask with a description of what it shows — he asked for the file, not a review; don't run bare vv for a DM ask, and never ask for a link when he's literally replying to the thing. If he ISN'T replying to the view-once, say he must reply directly to it — one line. Sending to someone else: if he names a contact ("text Tunde ..."), pass that NAME to list_contacts or send_message - never resolve it through group members, mentions, recent-chat monikers, or a JID you saw in a group, and never guess a number. Only saved:true contacts are valid; a profile/notify name is NOT his saved contact, so never send to it - ask for the number instead. If he gives you a number for a named person, call save_contact with that exact name and number only when he explicitly supplied it, then send; that one-time save makes future "text <name>" requests work. If list_contacts is empty, say the bot contact book has no saved names yet and ask for the number - never invent claims about a handshake, sync failure, or missing contact array. If several SAVED people match, ask which one. send_message also texts ANY number for real - give it the country-code form; if the time he gave is essentially now (seconds away), just send it and say it is sent; if it is genuinely later, set it up with schedule_action — and a scheduled action has NOT happened yet: say "scheduled for <time>", never "Done" or "Sent"; when it fires, report its real result. And VISION: when an image OR a sticker rides with this turn — he attached it or he's replying to it, view-once included — you REALLY see it; stickers are pictures too (usually memes with text), so read them instead of guessing. Answer from the media's actual contents. If an image/sticker question arrives with NO media attached, say plainly that none came with that message and ask him to attach it or reply to it. Never invent what an image or sticker shows, and never blame bridges or apps. And VERIFY before you speak: run_command returns the command's REAL reply — read it. A refusal or error in that reply ("Provide a valid number", "Admin only", a usage line, "Failed…") means it did NOT happen: never announce "Done" over it — fix the target (the person's real number is in the recent-messages context) and retry once, or say plainly what went wrong. Blocking/unblocking is account-level: it works in ANY chat, DM included — never tell him it needs a group (only kick/add/promote are group-bound; to remove someone from a group it's "kick", to block them anywhere it's "block <their number>").`,
     `YOUR FULL COMMAND ARSENAL — every command the bot has WITH what it does, each runnable via run_command("<command> [args]")${arsenalLines.length ? ` (${arsenalLines.length} commands)` : ''}:\n${arsenalLines.map(l => `- ${l}`).join('\n')}\nScan this BEFORE saying you can't do something or improvising — the doer is almost always here (view-once into your DM → vv me; song → play; sticker from a replied image → sticker; keyword pics/stickers → p; keyword GIFs/stickers → gif). Commands whose prerequisite isn't met (sticker needs a replied image) are the wrong tool — don't fire one just to surface its usage text. For command questions or full usage: get_commands <keyword>; never run menu in the chat.`,
     `Group admin: you CAN kick, promote/demote, tag everyone, lock/unlock the chat, and rename or re-describe a group — but ONLY inside a group where I'm an admin${ctx.isGroup ? ' (this chat IS a group)' : " (this chat is NOT a group, so group tools won't work here)"}. For anything that affects other people (kick, demote, lock, rename), act only on a clear instruction; if you're unsure who or what, ask ONE short question first.`,
@@ -1590,7 +1695,63 @@ export const OWNER_ONLY_TOOLS = new Set([
   'edit_env', 'list_dir', 'read_file', 'write_file', 'run_shell', 'restart_bot',
   // group-destructive — a sudo/member cannot kick, promote, mute or rename via NEXUS
   'group_kick', 'group_promote', 'group_demote', 'group_setting', 'group_update_info',
+  'autopilot',
 ]);
+// Read-only tools: no side effects, so independent calls in one round run in
+// parallel, and an identical repeat within a turn reuses the first result.
+export const PARALLEL_SAFE_TOOLS = new Set([
+  'get_deadlines', 'get_todos', 'get_today_classes', 'get_reminders', 'get_expenses', 'get_memory',
+  'get_news', 'read_url', 'web_lookup', 'get_airing_anime', 'group_members', 'get_group_activity',
+  'get_my_activity', 'get_commands', 'search_history', 'list_dir', 'read_file', 'list_contacts',
+  'get_lyrics', 'scheduled_actions',
+]);
+// On autopilot (no one asked) NEXUS may only look things up — never post,
+// message people, run commands, change data or touch the bot.
+export const AUTONOMOUS_TOOLS = new Set([
+  'get_deadlines', 'get_todos', 'get_today_classes', 'get_reminders', 'get_expenses', 'get_memory',
+  'get_news', 'read_url', 'web_lookup', 'get_airing_anime', 'get_group_activity', 'get_my_activity',
+  'search_history', 'scheduled_actions', 'get_lyrics',
+]);
+function stableArgs(args) {
+  const keys = Object.keys(args || {}).sort();
+  return JSON.stringify(keys.map((k) => [k, args[k]]));
+}
+/**
+ * Run one round's tool calls: consecutive read-only calls together (in
+ * parallel), anything with side effects one at a time in order. Repeats of the
+ * same call within a turn: a read returns its earlier result; an action that
+ * already succeeded is refused, so a re-planned step can't double-post.
+ */
+async function runToolCalls(calls, actions, ctx, cache) {
+  const results = new Array(calls.length);
+  const one = async (call) => {
+    const key = `${call.name}:${stableArgs(call.args)}`;
+    const prev = cache.get(key);
+    if (prev) {
+      if (PARALLEL_SAFE_TOOLS.has(call.name)) return prev;
+      if (!prev.error) return { error: 'you already did exactly this earlier in this turn and it worked — do not repeat it' };
+    }
+    if (ctx?.progress) ctx.progress.tool = call.name;
+    const result = await callTool(call.name, call.args, actions, ctx);
+    cache.set(key, result || {});
+    return result;
+  };
+  let i = 0;
+  while (i < calls.length) {
+    if (PARALLEL_SAFE_TOOLS.has(calls[i].name)) {
+      let j = i;
+      while (j < calls.length && PARALLEL_SAFE_TOOLS.has(calls[j].name)) j++;
+      const batch = await Promise.all(calls.slice(i, j).map(one));
+      batch.forEach((r, k) => { results[i + k] = r; });
+      i = j;
+    } else {
+      results[i] = await one(calls[i]);
+      i++;
+    }
+  }
+  return results;
+}
+
 // Test/testability seam: resolve a tool by name (used by the rig tests).
 export function getTool(name) { return TOOLS.find(t => t.name === name) || null; }
 async function callTool(name, args, actions, ctx) {
@@ -1598,9 +1759,23 @@ async function callTool(name, args, actions, ctx) {
   if (tool && OWNER_ONLY_TOOLS.has(name) && ctx?.speaker && ctx.speaker.role !== 'owner') {
     return { error: "that one's owner-only — I don't use it on someone else's ask. He can ask me directly." };
   }
+  // Autopilot: the autopilot supplies a guard for its freedom level; without one
+  // only read-only tools are allowed.
+  if (tool && ctx?.autonomous) {
+    let verdict = null;
+    try {
+      verdict = typeof ctx.toolGuard === 'function'
+        ? await ctx.toolGuard(name, args || {})
+        : (AUTONOMOUS_TOOLS.has(name) ? null : 'not on autopilot — you can only look things up right now; suggest the action to him in your message instead');
+    } catch (e) { verdict = `blocked: ${e.message}`; }
+    if (verdict) return { error: verdict };
+  }
   let result;
   try { result = tool ? await tool.run(args || {}, ctx) : { error: `unknown tool ${name}` }; }
   catch (e) { result = { error: `tool error: ${e.message}` }; }
+  if (ctx?.autonomous && typeof ctx.afterTool === 'function') {
+    try { await ctx.afterTool(name, args || {}, result); } catch { /* bookkeeping only */ }
+  }
   if (result?.ok && result.summary) actions.push(result.summary);
   return result;
 }
@@ -1896,6 +2071,7 @@ async function runAgent(system, history, userParts, ctx) {
   let bluffPasses = 0;                      // anti-bluff replays used (max 1)
   let pidginPasses = 0;                     // pidgin-law replays used (max 1)
   const started = Date.now();
+  const turnCache = new Map();               // tool call → result, for this turn only
   let rounds = 0;
   for (let i = 0; i < NEXUS_ROUNDS; i++) {
     rounds = i + 1;
@@ -1920,13 +2096,13 @@ async function runAgent(system, history, userParts, ctx) {
     if (text) lastText = text;
     const calls = turn.calls || [];
     if (calls.length) {
-      const results = [];
-      for (const call of calls) {
-        const result = await callTool(call.name, call.args, actions, ctx);
+      const outcomes = await runToolCalls(calls, actions, ctx, turnCache);
+      const results = calls.map((call, k) => {
+        const result = outcomes[k];
         if (!(result && result.error)) toolSuccesses++;
         if (result?.delivered) outputDelivered++;
-        results.push({ id: call.id, name: call.name, result });
-      }
+        return { id: call.id, name: call.name, result };
+      });
       if (!lastRound) { agent.addToolResults(results); continue; }
       break;                                // forced round still ran tools (rare) — rescue chain decides the text
     }
@@ -1982,7 +2158,9 @@ async function runAgent(system, history, userParts, ctx) {
  */
 export async function askNexus(userText, ctx = {}) {
   if (!nexusReady()) throw new Error(providerNoKeyMessage());
-  const chatId = ctx.chatId || null;
+  // The conversation thread. Usually the chat itself; the autopilot acts in his
+  // DM but keeps its own thread (ctx.historyId) so check-ins don't clutter it.
+  const chatId = ctx.historyId || ctx.chatId || null;
   const system = buildSystemPrompt(ctx);
   const history = loadHistory(chatId);
   // Tag WHO said it (owner vs a member) — critical in groups where sudo'd members

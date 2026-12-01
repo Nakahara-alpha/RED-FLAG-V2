@@ -95,7 +95,7 @@ export function nextOccurrence(schedule, from = Date.now()) {
   return null;
 }
 
-function parseEverySchedule(args) {
+export function parseEverySchedule(args) {
   // "1h" | "30m" → interval
   const ms = parseDuration(args[0]);
   if (ms && ms >= 5 * 60000 && /^(\d+[dhms])+$/i.test(args[0])) {

@@ -5,10 +5,12 @@ import {
   addExpense, expensesSince,
   addHabit, listHabits, removeHabit,
   addTrackedAnime, listTrackedAnime, removeTrackedAnime,
+  addNexusTask, listNexusTasks, cancelChatCommandTasks,
 } from '../db/queries.js';
+import { nextOccurrence } from './productivity.js';
 import { buildDigest } from '../services/scheduler.js';
 import { searchAnime, airingBetween } from '../services/anime.js';
-import { reply, PREFIX, parseDuration, fmtDuration, fmtDT, naira } from '../lib/helpers.js';
+import { reply, PREFIX, parseDuration, parseClockTime, fmtDuration, fmtDT, naira } from '../lib/helpers.js';
 
 // ── digest ───────────────────────────────────────────────────────────────────
 async function handleDigest(sock, msg, args) {
@@ -100,7 +102,35 @@ export async function fetchAiringShows(now = wat()) {
 
 const AIRING_TOP = 15; // cap the "top picks" list so !airing isn't a 100-line wall
 
+// ".airing daily 9am [all]" — drop the airing list in THIS chat every day.
+// Backed by a scheduled command task (see .task), so it survives restarts.
+async function handleAiringDaily(sock, msg, args) {
+  const chatId = msg.key.remoteJid;
+  const p = PREFIX();
+  const arg = String(args[0] || '').toLowerCase();
+  if (/^(off|stop|cancel|no)$/.test(arg)) {
+    const n = cancelChatCommandTasks(chatId, 'airing');
+    return reply(sock, msg, n ? '📺 Daily airing list stopped here.' : '📺 There was no daily airing list in this chat.');
+  }
+  const time = parseClockTime(arg);
+  if (!time) {
+    const current = listNexusTasks(30, chatId).filter((t) => t.kind === 'command' && /^airing\b/.test(t.instruction));
+    return reply(sock, msg, current.length
+      ? `📺 The airing list drops here ${current.map((t) => `${t.label || 'daily'} (next ${fmtDT(t.run_at)})`).join(', ')}.\nChange: *${p}airing daily 8am* · stop: *${p}airing daily off*`
+      : `📺 Drop today's anime list in this chat every day:\n*${p}airing daily 9am* (add *all* for every show) · stop with *${p}airing daily off*`);
+  }
+  const schedule = { type: 'daily', hh: time.hh, mm: time.mm };
+  const hhmm = `${String(time.hh).padStart(2, '0')}:${String(time.mm).padStart(2, '0')}`;
+  const all = args.slice(1).some((a) => /^(all|full|every)$/i.test(a));
+  cancelChatCommandTasks(chatId, 'airing'); // one daily list per chat — replace, don't stack
+  const nextAt = nextOccurrence(schedule);
+  const id = addNexusTask(chatId, nextAt, all ? 'airing all' : 'airing', msg.key.fromMe ? 'owner' : 'member',
+    { kind: 'command', schedule, label: `daily at ${hhmm}` });
+  return reply(sock, msg, `📺 Done — today's airing list${all ? ' (every show)' : ''} will drop here *daily at ${hhmm}* WAT.\nFirst one: ${fmtDT(nextAt)} · task #${id}\n_Stop: ${p}airing daily off_`);
+}
+
 async function handleAiring(sock, msg, args) {
+  if (/^(daily|everyday|auto|schedule)$/i.test(args[0] || '')) return handleAiringDaily(sock, msg, args.slice(1));
   const showAll = ['all', 'full', 'more'].includes((args[0] || '').toLowerCase());
   try {
     const now = wat();

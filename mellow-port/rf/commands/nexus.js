@@ -11,7 +11,7 @@ import {
   GLOBAL, clearNexusHistory, listNexusMemory, deleteNexusMemory, clearNexusMemory,
   recentMsgs, delConfig,
 } from '../db/queries.js';
-import { reply, PREFIX, getText, jidNum, groupMeta, ownerNumbers, senderPhoneJid, isOwnerMsg, resolvePhoneJid, unwrapMessage, downloadFromMsg, downloadQuoted } from '../lib/helpers.js';
+import { reply, PREFIX, getText, jidNum, groupMeta, ownerNumbers, senderPhoneJid, isOwnerMsg, resolvePhoneJid, unwrapMessage, downloadFromMsg, downloadQuoted, ownerJid, fmtDT } from '../lib/helpers.js';
 
 // WhatsApp renders "@2348012345678" as a real tag ONLY if the payload also carries
 // that person's jid in `mentions`. NEXUS writes plain @<number> in its text, so map
@@ -258,6 +258,10 @@ async function handleNexus(sock, msg, args, mellow) {
 
   // Memory (viewing/forgetting facts, resetting this chat's context) is the
   // owner's — sudo'd members get a friendly wall, not his private notes.
+  if (sub === 'auto' || sub === 'autopilot') {
+    if (!isOwnerMsg(msg, sock)) return reply(sock, msg, "⚡ That one's owner-only.");
+    return handleAutopilot(sock, msg, args.slice(1));
+  }
   if ((sub === 'reset' || sub === 'memory' || sub === 'mem' || sub === 'forget') && !isOwnerMsg(msg, sock)) {
     return reply(sock, msg, "⚡ That one's owner-only — memory is his. I can still help with anything else.");
   }
@@ -373,16 +377,24 @@ async function handleNexus(sock, msg, args, mellow) {
         }
       } catch (e) { console.error('[RF] nexus media fetch failed:', e.message); }
     }
-    // Big jobs: say so after a while instead of going quiet.
+    // While it works: "typing…" in the chat, and after a while a short note
+    // saying what it's busy with (unless it already posted its own update).
+    const progressState = { tool: null, updated: false };
     const progressMs = Math.max(5000, parseInt(process.env.NEXUS_PROGRESS_MS, 10) || 25000);
     const progress = setTimeout(() => {
-      reply(sock, msg, '⚡ On it — this one\'s a big one. Give me a moment.').catch(() => {});
+      if (progressState.updated) return;
+      reply(sock, msg, `⚡ On it — ${progressLine(progressState.tool)}. Give me a moment.`).catch(() => {});
     }, progressMs);
+    const typing = () => { try { void sock.sendPresenceUpdate?.('composing', chatId)?.catch?.(() => {}); } catch { /* cosmetic */ } };
+    typing();
+    const typingTimer = setInterval(typing, 9000);
     let answer;
     try {
-      ({ text: answer } = await askNexus(prompt, { sock, msg, mellow, chatId, isGroup: chatId.endsWith('@g.us'), mentions, speaker, image, userText: text }));
+      ({ text: answer } = await askNexus(prompt, { sock, msg, mellow, chatId, isGroup: chatId.endsWith('@g.us'), mentions, speaker, image, userText: text, progress: progressState }));
     } finally {
       clearTimeout(progress);
+      clearInterval(typingTimer);
+      try { void sock.sendPresenceUpdate?.('paused', chatId)?.catch?.(() => {}); } catch { /* cosmetic */ }
     }
     // A media/GIF/sticker command already posted the actual reply. If the model
     // had nothing genuine to add, stay silent instead of sending a receipt.
@@ -395,6 +407,101 @@ async function handleNexus(sock, msg, args, mellow) {
       ? err.message
       : `⚡ NEXUS hit an error — try again in a moment, or check the ${providerLabel()} key/model.`);
   }
+}
+
+// ── .nexus auto — autopilot controls ────────────────────────────────────────
+export async function handleAutopilot(sock, msg, args = [], deps = {}) {
+  const A = deps.autopilot || await import('../services/autopilot.js');
+  const p = PREFIX();
+  const a = args.map((x) => String(x).toLowerCase());
+  const s = A.getAutopilot();
+  const quietText = (q) => (q ? `${String(q.from).padStart(2, '0')}:00–${String(q.to).padStart(2, '0')}:00` : 'off');
+  const hours = (t) => { const m = /^(\d{1,2})h?$/.exec(t || ''); return m ? Math.min(24, Math.max(1, Number(m[1]))) : null; };
+
+  if (a[0] === 'on') {
+    const everyH = (a[1] === 'every' ? hours(a[2]) : hours(a[1])) || s.everyH;
+    A.setAutopilot({ on: true, everyH, nextAt: Date.now() + 5 * 60 * 1000 });
+    return reply(sock, msg, `🤖 *Autopilot ON* — freedom *${s.freedom || 'free'}*. I'll check in every ${everyH}h (quiet ${quietText(s.quiet)}), use my own judgment, and DM you when something's worth it — with a list of anything I did on my own.\nFirst check in ~5 min · try it now: *${p}nexus auto now* · change freedom: *${p}nexus auto freedom*`);
+  }
+  if (a[0] === 'off') { A.setAutopilot({ on: false }); return reply(sock, msg, '🤖 Autopilot OFF. I\'ll only speak when spoken to.'); }
+  if (a[0] === 'every') {
+    const h = hours(a[1]);
+    if (!h) return reply(sock, msg, `Usage: *${p}nexus auto every 2h* (1–24)`);
+    A.setAutopilot({ everyH: h, nextAt: Math.min(s.nextAt || Infinity, Date.now() + h * 3600 * 1000) });
+    return reply(sock, msg, `🤖 Check-ins every ${h}h.`);
+  }
+  if (a[0] === 'quiet') {
+    if (a[1] === 'off') { A.setAutopilot({ quiet: null }); return reply(sock, msg, '🤖 Quiet hours off — I may check in any time.'); }
+    const m = /^(\d{1,2})-(\d{1,2})$/.exec(a[1] || '');
+    if (!m || +m[1] > 23 || +m[2] > 23) return reply(sock, msg, `Usage: *${p}nexus auto quiet 23-8* (24h clock) or *quiet off*`);
+    A.setAutopilot({ quiet: { from: +m[1], to: +m[2] } });
+    return reply(sock, msg, `🤖 Quiet hours ${quietText({ from: +m[1], to: +m[2] })} — no check-ins then.`);
+  }
+  if (a[0] === 'freedom' || a[0] === 'will' || a[0] === 'level') {
+    const level = { watch: 'watch', look: 'watch', free: 'free', on: 'free', full: 'full', wild: 'full' }[a[1]];
+    if (!level) {
+      return reply(sock, msg, [
+        `🤖 *Freedom:* ${s.freedom}`,
+        `┣ *watch* — looks things up and tells you`,
+        `┣ *free* — uses its own judgment and acts for you: reminders, todos, notes, memory, follows, its own follow-ups, harmless commands in your DM. Anything involving other people it asks you first`,
+        `┗ *full* — also messages people and groups by itself (max ${process.env.NEXUS_AUTO_MAX_SENDS || 3} a day, always reported to you)`,
+        '',
+        `*${p}nexus auto freedom free*`,
+      ].join('\n'));
+    }
+    A.setAutopilot({ freedom: level });
+    return reply(sock, msg, level === 'full'
+      ? `🤖 Freedom *full* — NEXUS may now message people and groups from your number on its own judgment (max ${process.env.NEXUS_AUTO_MAX_SENDS || 3} a day, every one reported to you). Back to *${p}nexus auto freedom free* any time.`
+      : level === 'free'
+        ? '🤖 Freedom *free* — it acts on its own for you, and asks before involving anyone else.'
+        : '🤖 Freedom *watch* — it only looks and tells you.');
+  }
+  if (a[0] === 'now' || a[0] === 'check') {
+    const r = await A.runAutopilot(sock, Date.now(), { force: true });
+    if (r.status === 'sent') return msg.key.remoteJid === ownerJid(sock) ? undefined : reply(sock, msg, '🤖 Sent you a check-in in your DM.');
+    if (r.status === 'error') return reply(sock, msg, `🤖 Check-in failed: ${r.text}`);
+    return reply(sock, msg, '🤖 Checked — nothing worth a ping right now.');
+  }
+  if (a[0] === 'orders' || a[0] === 'order') {
+    const rest = args.slice(2).join(' ').trim();
+    if (a[1] === 'add') {
+      if (!rest) return reply(sock, msg, `Usage: *${p}nexus auto orders add <what to keep an eye on>*`);
+      if (s.orders.length >= 15) return reply(sock, msg, '🤖 15 standing orders already — remove one first.');
+      A.setAutopilot({ orders: [...s.orders, rest.slice(0, 300)] });
+      return reply(sock, msg, `🤖 Standing order #${s.orders.length + 1} added.${s.on ? '' : `\n_Autopilot is off — *${p}nexus auto on* to start._`}`);
+    }
+    if (/^(del|remove|rm|delete)$/.test(a[1] || '')) {
+      const n = parseInt(a[2], 10);
+      if (!(n >= 1 && n <= s.orders.length)) return reply(sock, msg, `🤖 No standing order #${a[2] || '?'}.`);
+      A.setAutopilot({ orders: s.orders.filter((_, i) => i !== n - 1) });
+      return reply(sock, msg, `🤖 Standing order #${n} removed.`);
+    }
+    if (a[1] === 'clear') { A.setAutopilot({ orders: [] }); return reply(sock, msg, '🤖 All standing orders cleared.'); }
+    return reply(sock, msg, s.orders.length
+      ? `🤖 *Standing orders*\n${s.orders.map((o, i) => `${i + 1}. ${o}`).join('\n')}\n\n_${p}nexus auto orders add <text> · del <n> · clear_`
+      : `🤖 No standing orders. Add one: *${p}nexus auto orders add tell me if anything big happens in Nigerian tech*`);
+  }
+  return reply(sock, msg, [
+    `🤖 *NEXUS autopilot* — ${s.on ? 'ON' : 'OFF'}`,
+    `┣ Freedom: *${s.freedom || 'free'}* · checks in every ${s.everyH}h · quiet ${quietText(s.quiet)}`,
+    `┣ Next: ${s.on && s.nextAt ? fmtDT(s.nextAt) : '—'} · last: ${s.lastAt ? `${fmtDT(s.lastAt)} (${s.lastResult || '—'})` : 'never'}`,
+    `┗ Standing orders: ${s.orders.length}`,
+    '',
+    'It watches your deadlines, DMs waiting on you, @mentions in groups, monitors, birthdays, anime you follow and high-priority todos, uses its own judgment, acts within its freedom level, and DMs you when something is worth it — always listing what it did on its own.',
+    '',
+    `*${p}nexus auto on* · *off* · *now* · *freedom watch|free|full* · *every 2h* · *quiet 23-8* · *orders add <text>*`,
+  ].join('\n'));
+}
+
+// What NEXUS is busy with, in plain words, for the "On it" note.
+const PROGRESS_WORDS = {
+  get_news: 'pulling the news', read_url: 'reading that page', web_lookup: 'looking it up',
+  get_airing_anime: 'checking AniList', search_history: 'digging through the chat', run_command: 'running it',
+  send_message: 'sending the messages', get_lyrics: 'getting the lyrics', group_members: 'checking the group',
+  get_group_activity: 'checking who\'s been active', schedule_action: 'setting that up', open_viewonce: 'opening it',
+};
+export function progressLine(tool) {
+  return PROGRESS_WORDS[tool] || 'this one\'s a big one';
 }
 
 export const commands = [

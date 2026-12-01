@@ -37,6 +37,11 @@ export function getDb() {
     // scheduled NEXUS actions: remember WHO set them (a member's task may not use
     // owner-only tools when it fires).
     'ALTER TABLE nexus_tasks ADD COLUMN created_by TEXT',
+    // scheduled tasks can also run a bot command directly ('command') instead of
+    // waking NEXUS ('nexus'), and can repeat (schedule JSON + a readable label).
+    'ALTER TABLE nexus_tasks ADD COLUMN kind TEXT',
+    'ALTER TABLE nexus_tasks ADD COLUMN schedule TEXT',
+    'ALTER TABLE nexus_tasks ADD COLUMN label TEXT',
   ];
   for (const m of migrations) {
     try { _db.exec(m); } catch { /* already applied */ }
@@ -647,9 +652,21 @@ export function clearNexusMemory() {
 }
 
 // -- NEXUS scheduled actions (NEXUS sets them itself; the scheduler fires them) --
-export function addNexusTask(chatId, runAt, instruction, createdBy = 'owner') {
-  return getDb().prepare("INSERT INTO nexus_tasks (chat_id,run_at,instruction,status,created_at,created_by) VALUES (?,?,?,'pending',?,?)")
-    .run(chatId, runAt, instruction, Date.now(), createdBy).lastInsertRowid;
+export function addNexusTask(chatId, runAt, instruction, createdBy = 'owner', { kind = 'nexus', schedule = null, label = null } = {}) {
+  return getDb().prepare("INSERT INTO nexus_tasks (chat_id,run_at,instruction,status,created_at,created_by,kind,schedule,label) VALUES (?,?,?,'pending',?,?,?,?,?)")
+    .run(chatId, runAt, instruction, Date.now(), createdBy, kind, schedule ? JSON.stringify(schedule) : null, label).lastInsertRowid;
+}
+/** A repeating task stays pending; only its next fire time moves. */
+export function rescheduleNexusTask(id, nextAt) {
+  getDb().prepare('UPDATE nexus_tasks SET run_at=?, fired_at=? WHERE id=?').run(nextAt, Date.now(), id);
+}
+export function getNexusTask(id) {
+  return getDb().prepare('SELECT * FROM nexus_tasks WHERE id=?').get(id);
+}
+/** Stop every pending command task in a chat whose command line starts with `command`. */
+export function cancelChatCommandTasks(chatId, command) {
+  return getDb().prepare("UPDATE nexus_tasks SET status='cancelled' WHERE status='pending' AND chat_id=? AND kind='command' AND (instruction=? OR instruction LIKE ?)")
+    .run(chatId, command, `${command} %`).changes;
 }
 export function dueNexusTasks(now) {
   return getDb().prepare("SELECT * FROM nexus_tasks WHERE status='pending' AND run_at <= ? ORDER BY run_at ASC LIMIT 20").all(now);
@@ -657,8 +674,10 @@ export function dueNexusTasks(now) {
 export function markNexusTask(id, status = 'fired') {
   getDb().prepare('UPDATE nexus_tasks SET status=?, fired_at=? WHERE id=?').run(status, Date.now(), id);
 }
-export function listNexusTasks(limit = 20) {
-  return getDb().prepare("SELECT * FROM nexus_tasks WHERE status='pending' ORDER BY run_at ASC LIMIT ?").all(limit);
+export function listNexusTasks(limit = 20, chatId = null) {
+  return chatId
+    ? getDb().prepare("SELECT * FROM nexus_tasks WHERE status='pending' AND chat_id=? ORDER BY run_at ASC LIMIT ?").all(chatId, limit)
+    : getDb().prepare("SELECT * FROM nexus_tasks WHERE status='pending' ORDER BY run_at ASC LIMIT ?").all(limit);
 }
 export function cancelNexusTask(id) {
   return getDb().prepare("UPDATE nexus_tasks SET status='cancelled' WHERE id=? AND status='pending'").run(id).changes;
