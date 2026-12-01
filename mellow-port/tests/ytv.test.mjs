@@ -31,7 +31,7 @@ test('a song NAME is searched, then a details card and the video are sent', asyn
   assert.equal(h.searched[0], 'あぶく');
   assert.deepEqual(h.downloaded, ['https://youtube.com/watch?v=AAAAAAAAAAA']); // >20 min result skipped
   assert.equal(h.sent[0].content.image.toString(), 'cover');
-  assert.equal(h.sent[0].content.caption, '🎬 *Downloading…*\n\n┏ *あぶく*\n┣ 🎤 Artist\n┗ ⏱️ 4:01\n\n*© 𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2*');
+  assert.equal(h.sent[0].content.caption, '🎬 *Downloading…*\n\n┏ *あぶく*\n┣ 📺 Artist\n┗ ⏱️ 4:01\n\n*© 𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2*');
   assert.equal(h.sent[1].content.video.toString(), 'h264:raw');
   assert.equal(h.sent[1].content.caption, '*あぶく* · Artist');
   assert.deepEqual(plain(h.removed), ['/tmp/v.mp4']);

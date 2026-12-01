@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadModule } from './support.mjs';
 
-const VIDEO = { title: 'Last Last', author: { name: 'Burna Boy' }, timestamp: '2:52', seconds: 172, views: 98765432, ago: '2 years ago', url: 'https://youtube.com/watch?v=abc', image: 'https://i.ytimg.com/x.jpg', description: 'd' };
+const VIDEO = { title: 'Burna Boy - Last Last', author: { name: 'Burna Boy' }, timestamp: '2:52', seconds: 172, views: 98765432, ago: '2 years ago', url: 'https://youtube.com/watch?v=abc', image: 'https://i.ytimg.com/x.jpg', description: 'd' };
 
 async function harness(over = {}) {
   const mod = await loadModule('plugins/rf-play.js', {
@@ -48,14 +48,21 @@ test('no cover art → plain text details; tag failure never blocks the song', a
   assert.equal(h.sent[1].content.audio.toString(), 'mp3');
 });
 
-test('song cards use the real artist and drop upload tags', async () => {
+test('song cards credit the artist only when sure; otherwise the channel', async () => {
   const card = await loadModule('rf/lib/media-card.js', { globals: { process: { env: {} } } });
-  const p = (title, author, extra = {}) => JSON.parse(JSON.stringify(card.parseSong({ title, author: { name: author }, ...extra })));
-  assert.deepEqual(p('LiSA x EIR AOI - Ignite and Rising Hope (Live)', 'Animusic'), { title: 'Ignite and Rising Hope (Live)', artist: 'LiSA x EIR AOI' });
-  assert.deepEqual(p('Burna Boy - Last Last [Official Music Video]', 'BurnaBoyVEVO'), { title: 'Last Last', artist: 'Burna Boy' });
-  assert.deepEqual(p('Calm Down (Official Lyric Video) | Rema', 'Rema - Topic'), { title: 'Calm Down', artist: 'Rema' });
-  assert.deepEqual(p('あぶく', 'ヨルシカ / n-buna Official'), { title: 'あぶく', artist: 'ヨルシカ / n-buna' });
-  assert.deepEqual(p('Song (feat. Wizkid) (Remix)', 'X'), { title: 'Song (feat. Wizkid) (Remix)', artist: 'X' });
+  const p = (title, author, music = true) => {
+    const r = card.parseSong({ title, author: { name: author } }, { music });
+    return `${r.title} | ${r.credit ? `${r.credit.icon} ${r.credit.name}` : '-'}`;
+  };
+  assert.equal(p('LiSA x EIR AOI - Ignite and Rising Hope (Live)', 'Animusic'), 'Ignite and Rising Hope (Live) | 🎤 LiSA x EIR AOI');
+  assert.equal(p('Burna Boy - Last Last [Official Music Video]', 'BurnaBoyVEVO'), 'Last Last | 🎤 Burna Boy');
+  assert.equal(p('Calm Down (Official Lyric Video) | Rema', 'Rema - Topic'), 'Calm Down | 🎤 Rema');
+  assert.equal(p('あぶく', 'ヨルシカ / n-buna Official'), 'あぶく | 🎤 ヨルシカ / n-buna');
+  assert.equal(p('Song (feat. Wizkid) (Remix)', 'Some Uploader'), 'Song (feat. Wizkid) (Remix) | 📺 Some Uploader');
+  // .ytv (music: false): uploads that aren't clearly music keep their title and credit the channel.
+  assert.equal(p('Senjumaru Shutara BanKai vs Royal Guards', 'spade ae', false), 'Senjumaru Shutara BanKai vs Royal Guards | 📺 spade ae');
+  assert.equal(p('Naruto vs Sasuke - Final Battle', 'AnimeEdits', false), 'Naruto vs Sasuke - Final Battle | 📺 AnimeEdits');
+  assert.equal(p('Burna Boy - Last Last (Official Video)', 'BurnaBoyVEVO', false), 'Last Last | 🎤 Burna Boy');
   assert.equal(card.songCaption({ title: 'Solo' }, 'video'), '🎬 *Downloading…*\n\n▸ *Solo*\n\n*© 𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2*');
 });
 

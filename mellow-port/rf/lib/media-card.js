@@ -7,20 +7,30 @@ export const BOT_NAME = () => process.env.BOT_NAME || "𝐵𝑌 𝑅𝛯𝐷 �
 // these are dropped; "(Live)", "(feat. X)", "(Remix)" etc. are kept.
 const JUNK = /\b(official|music\s*video|lyric(?:s)?(?:\s*video)?|visuali[sz]er|audio|video\s*clip|m\/?v|hd|hq|4k|1080p|720p)\b/i;
 
-/** Split a YouTube upload into a clean song title and the real artist. */
-export function parseSong(video = {}) {
-  let title = String(video.title || "").replace(/\s+/g, " ").trim();
-  // Drop "| channel stuff" tails and bracketed upload tags.
-  title = title.replace(/\s*[|｜].*$/, "");
-  title = title.replace(/\s*[([【]([^)\]】]*)[)\]】]/g, (m, inner) => (JUNK.test(inner) ? "" : m)).trim();
+/**
+ * Clean title + an honest credit line.
+ *   🎤 artist  — only when we're confident: "Artist - Title" on a music upload,
+ *               or an official artist channel (VEVO, "- Topic", "… Official")
+ *   📺 channel — otherwise: it's just who uploaded it
+ * music: true for .play (audio); for .ytv a title is only split into
+ * artist/title when the upload itself looks like music (official/lyric/audio
+ * tags or an artist channel), so "Naruto vs Sasuke - Final Battle" stays whole.
+ */
+export function parseSong(video = {}, { music = true } = {}) {
+  const rawTitle = String(video.title || "").replace(/\s+/g, " ").trim();
+  const rawChannel = String(video.author?.name || "").trim();
+  const artistChannel = /\s*-\s*Topic$/i.test(rawChannel) || /VEVO$/.test(rawChannel) || /\s+official$/i.test(rawChannel);
+  const channel = rawChannel.replace(/\s*-\s*Topic$/i, "").replace(/VEVO$/, "").replace(/\s+official$/i, "").trim();
+  let musicTags = false;
+  let title = rawTitle.replace(/\s*[|｜].*$/, "");
+  title = title.replace(/\s*[([【]([^)\]】]*)[)\]】]/g, (m, inner) => (JUNK.test(inner) ? ((musicTags = true), "") : m)).trim();
   let artist = "";
   const dash = title.match(/^(.+?)\s+[-–—]\s+(.+)$/);
-  if (dash) { artist = dash[1].trim(); title = dash[2].trim(); }
-  if (!artist) {
-    artist = String(video.author?.name || "").replace(/\s*-\s*Topic$/i, "").replace(/VEVO$/, "").replace(/\s+official$/i, "").trim();
-  }
-  title = title.replace(/^["“'‘]|["”'’]$/g, "").trim() || String(video.title || "Untitled");
-  return { title, artist };
+  if (dash && (music || musicTags || artistChannel)) { artist = dash[1].trim(); title = dash[2].trim(); }
+  if (!artist && artistChannel) artist = channel;
+  title = title.replace(/^["“'‘]|["”'’]$/g, "").trim() || rawTitle || "Untitled";
+  const credit = artist ? { icon: "🎤", name: artist } : channel ? { icon: "📺", name: channel } : null;
+  return { title, artist, channel, credit };
 }
 
 /**
@@ -29,15 +39,15 @@ export function parseSong(video = {}) {
  *   🎧 *Downloading…*
  *
  *   ┏ *Ignite and Rising Hope (Live)*
- *   ┣ 🎤 LiSA x EIR AOI
+ *   ┣ 🎤 LiSA x EIR AOI      (📺 <channel> when it isn't clearly the artist)
  *   ┗ ⏱️ 5:48
  *
  *   *© 𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2*
  */
 export function songCaption(video, what = "audio") {
-  const { title, artist } = parseSong(video);
+  const { title, credit } = parseSong(video, { music: what !== "video" });
   const head = what === "video" ? "🎬 *Downloading…*" : "🎧 *Downloading…*";
-  const rows = [`*${title}*`, artist && `🎤 ${artist}`, video.timestamp && `⏱️ ${video.timestamp}`].filter(Boolean);
+  const rows = [`*${title}*`, credit && `${credit.icon} ${credit.name}`, video.timestamp && `⏱️ ${video.timestamp}`].filter(Boolean);
   const box = rows.map((r, i) => `${i === 0 ? "┏" : i === rows.length - 1 ? "┗" : "┣"} ${r}`);
   if (rows.length === 1) box[0] = `▸ ${rows[0]}`;
   return [head, "", ...box, "", `*© ${BOT_NAME()}*`].join("\n");
@@ -45,8 +55,8 @@ export function songCaption(video, what = "audio") {
 
 /** Short caption for the delivered video itself. */
 export function mediaCaption(video) {
-  const { title, artist } = parseSong(video);
-  return artist ? `*${title}* · ${artist}` : `*${title}*`;
+  const { title, credit } = parseSong(video, { music: false });
+  return credit ? `*${title}* · ${credit.name}` : `*${title}*`;
 }
 
 /** First search result that is a real video no longer than `maxSeconds`. */

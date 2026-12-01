@@ -46,7 +46,7 @@ export async function handlePlay(sock, msg, args = [], mellow = {}, injected = {
       const song = parseSong(video);
       await deps.writeTags({
         title: song.title,
-        artist: song.artist || video.author?.name,
+        artist: song.artist || song.channel || video.author?.name,
         description: video.description,
         ...(cover?.length ? { image: { mime: "image/jpeg", type: { id: 3, name: "front cover" }, imageBuffer: cover } } : {}),
       }, file);

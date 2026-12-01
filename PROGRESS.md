@@ -1269,3 +1269,4 @@ Deploy instructions: mellow-port/LAUNCHER-RECOVERY.md. NOT DEPLOYED: replace
 
 ## 2026-12-01 — TikTok search
 - `plugins/rf-tiktok.js`: `.tiktok <words>` (top match, card + video, tries next 2 on failure), `.tiktok search <words>` (list of 8) + `.tiktok <n>` (per-chat, 10 min). TikWM `/api/feed/search` primary, Bing `site:tiktok.com` fallback; download via TikWM direct file or the existing chain. NEXUS hint. Tests 102/102. Not live-tested.
+- Song card credit: 🎤 only when confident (an "Artist - Title" music upload, or a VEVO/Topic/Official artist channel), otherwise 📺 <channel>. `.ytv` only splits "X - Y" titles when the upload looks like music. Tests 102/102.
