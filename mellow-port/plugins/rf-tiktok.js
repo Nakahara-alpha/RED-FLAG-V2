@@ -252,10 +252,16 @@ export async function downloadTikTok(sock, chatId, msg, url, deps = {}) {
 }
 
 // ── search ───────────────────────────────────────────────────────────────────
-// TikTok has no public search API. TikWM's feed search (keywords, up to 30
-// results) is the primary source; if it is down or blocked, Bing's index of
-// tiktok.com video links is the fallback. Whatever is found is downloaded by
-// the normal chain above.
+// TikTok has no public search API. Sources, in order:
+//   1. TikWM's feed search: rich results (title, author, length, direct file),
+//      but Cloudflare now challenges it from server IPs ("Just a moment…" 403),
+//      so on most hosts it fails fast;
+//   2. DuckDuckGo (site:tiktok.com): works from servers, gives video links +
+//      titles;
+//   3. Bing (site:tiktok.com) as a last resort. Its result links are encoded
+//      (bing.com/ck/a?…&u=a1<base64>), so they're decoded first.
+// Whatever is found is downloaded by the normal chain above (TikWM's download
+// API still works from servers).
 const lastSearch = new Map(); // chatId → { at, results }
 const SEARCH_TTL_MS = 10 * 60 * 1000;
 const fmtDuration = (s) => (Number(s) > 0 ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}` : "");
@@ -287,39 +293,94 @@ export async function tikwmSearch(query, count = 8, { fetchJsonFn = fetchJson } 
   });
 }
 
-export async function bingTikTokSearch(query, count = 8, { fetchFn = fetch } = {}) {
-  const res = await fetchFn(`https://www.bing.com/search?q=${encodeURIComponent(`site:tiktok.com ${query}`)}&count=30`, {
-    headers: { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36", "accept-language": "en-US,en;q=0.9" },
+const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36";
+const TT_VIDEO = /^https?:\/\/(?:www\.|m\.)?tiktok\.com\/@([\w.-]+)\/(video|photo)\/(\d{8,25})/;
+const decodeEntities = (t) => String(t || "").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'")
+  .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/\s+/g, " ").trim();
+/** Page titles look like "Dazai Osamu Bungo Stray Dogs Edit | TikTok" or "@user on TikTok". */
+const cleanSearchTitle = (t, user) => {
+  const x = decodeEntities(t).replace(/\s*[|｜-]\s*TikTok\s*$/i, "").replace(/^TikTok\s*[·-]\s*/i, "").trim();
+  return !x || /^@?[\w.-]+ on TikTok$/i.test(x) || x === `@${user}` ? "TikTok video" : cleanCaption(x);
+};
+function pushHit(out, seen, url, title) {
+  const m = String(url || "").match(TT_VIDEO);
+  if (!m || seen.has(m[3])) return;
+  seen.add(m[3]);
+  out.push({ url: `https://www.tiktok.com/@${m[1]}/${m[2]}/${m[3]}`, play: null, title: cleanSearchTitle(title, m[1]), author: `@${m[1]}`, duration: 0, cover: null, images: [] });
+}
+
+export async function ddgTikTokSearch(query, count = 8, { fetchFn = fetch } = {}) {
+  const res = await fetchFn(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(`site:tiktok.com ${query}`)}`, {
+    headers: { "user-agent": BROWSER_UA, "accept-language": "en-US,en;q=0.9" },
     signal: AbortSignal.timeout(15000),
   });
-  if (!res.ok) throw new Error(`Bing HTTP ${res.status}`);
-  const html = (await res.text()).replace(/&amp;/g, "&");
-  const seen = new Set();
-  const out = [];
-  for (const m of html.matchAll(/https?:\/\/(?:www\.)?tiktok\.com\/@([\w.-]+)\/(video|photo)\/(\d{8,25})/g)) {
-    if (seen.has(m[3])) continue;
-    seen.add(m[3]);
-    out.push({ url: `https://www.tiktok.com/@${m[1]}/${m[2]}/${m[3]}`, play: null, title: "TikTok video", author: `@${m[1]}`, duration: 0, cover: null, images: [] });
+  if (res.status !== 200) throw new Error(`DuckDuckGo HTTP ${res.status}`); // 202 = its bot check
+  const html = await res.text();
+  const seen = new Set(), out = [];
+  for (const m of html.matchAll(/class="result__a"[^>]*href="[^"]*?uddg=([^&"]+)[^"]*"[^>]*>([\s\S]*?)<\/a>/g)) {
+    let url = "";
+    try { url = decodeURIComponent(m[1]); } catch { continue; }
+    pushHit(out, seen, url, m[2]);
     if (out.length >= count) break;
   }
   return out;
 }
 
-/** Search TikTok: TikWM first, Bing as the fallback. */
+const fromBingLink = (u) => {
+  try {
+    const b64 = u.replace(/^a1/, "").replace(/-/g, "+").replace(/_/g, "/");
+    return Buffer.from(b64 + "=".repeat((4 - (b64.length % 4)) % 4), "base64").toString("utf8");
+  } catch { return ""; }
+};
+export async function bingTikTokSearch(query, count = 8, { fetchFn = fetch } = {}) {
+  const res = await fetchFn(`https://www.bing.com/search?q=${encodeURIComponent(`site:tiktok.com ${query}`)}&count=30`, {
+    headers: { "user-agent": BROWSER_UA, "accept-language": "en-US,en;q=0.9" },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) throw new Error(`Bing HTTP ${res.status}`);
+  const html = (await res.text()).replace(/&amp;/g, "&");
+  const seen = new Set(), out = [];
+  // Result headings: <h2><a href="…/ck/a?…&u=a1<base64url>…">Title</a></h2> (or a plain link).
+  for (const m of html.matchAll(/<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)) {
+    const u = m[1].match(/[?&]u=(a1[A-Za-z0-9_-]+)/);
+    pushHit(out, seen, u ? fromBingLink(u[1]) : m[1], m[2]);
+    if (out.length >= count) return out;
+  }
+  for (const m of html.matchAll(/https?:\/\/(?:www\.)?tiktok\.com\/@[\w.-]+\/(?:video|photo)\/\d{8,25}/g)) {
+    pushHit(out, seen, m[0], "");
+    if (out.length >= count) break;
+  }
+  return out;
+}
+
+/**
+ * Search TikTok: TikWM, then DuckDuckGo, then Bing. An empty result carries
+ * `.blocked = true` when neither TikWM nor DuckDuckGo answered at all (the
+ * server's IP is being turned away), as opposed to "searched, found nothing".
+ */
 export async function searchTikTok(query, count = 8, deps = {}) {
   const errors = [];
-  try {
-    const r = await (deps.tikwmSearch || tikwmSearch)(query, count);
-    if (r.length) return r;
-    errors.push("tikwm: no results");
-  } catch (e) { errors.push(`tikwm: ${e.message}`); }
-  try {
-    const r = await (deps.bingTikTokSearch || bingTikTokSearch)(query, count);
-    if (r.length) return r;
-    errors.push("bing: no results");
-  } catch (e) { errors.push(`bing: ${e.message}`); }
+  let answered = false;
+  const sources = [
+    ["tikwm", deps.tikwmSearch || tikwmSearch],
+    ["duckduckgo", deps.ddgTikTokSearch || ddgTikTokSearch],
+    ["bing", deps.bingTikTokSearch || bingTikTokSearch],
+  ];
+  for (const [name, fn] of sources) {
+    try {
+      const r = await fn(query, count);
+      if (r.length) {
+        if (errors.length) console.error(`[RF] tiktok search "${query}": ${errors.join(" | ")} → ${name} found ${r.length}`);
+        return r;
+      }
+      errors.push(`${name}: no results`);
+      if (name !== "bing") answered = true; // Bing ignores site: for servers, so its "none" proves little
+    } catch (e) { errors.push(`${name}: ${String(e?.message || e).split("\n")[0].slice(0, 120)}`); }
+  }
   console.error(`[RF] tiktok search "${query}" found nothing — ${errors.join(" | ")}`);
-  return [];
+  const none = [];
+  if (!answered) none.blocked = true;
+  return none;
 }
 
 /** The card sent before a searched video (same style as .play / .ytv). */
@@ -382,7 +443,18 @@ export async function handleTiktok(sock, msg, args = [], mellow = {}, deps = {})
 
   const results = await (deps.searchTikTok || searchTikTok)(query, listMode ? 8 : 5, deps);
   if (!results.length) {
-    await sock.sendMessage(chatId, { text: `🎵 No TikToks found for "${query}".` }, { quoted: msg });
+    if (results.blocked && !listMode) {
+      // TikTok search turns this server away; the same edits are nearly always on YouTube too.
+      await sock.sendMessage(chatId, { text: `🎵 TikTok's search isn't answering this server right now, so here's the closest *YouTube* video for "${query}" instead.` }, { quoted: msg });
+      const ytv = deps.ytv || (async (...a) => (await import("./rf-ytv.js")).handleYtv(...a));
+      await ytv(sock, msg, query.split(/\s+/), mellow);
+      return;
+    }
+    await sock.sendMessage(chatId, {
+      text: results.blocked
+        ? `🎵 TikTok's search isn't answering this server right now. Send a TikTok link instead, or try *.ytv ${query}*.`
+        : `🎵 No TikToks found for "${query}".`,
+    }, { quoted: msg });
     return;
   }
   lastSearch.set(chatId, { at: Date.now(), results });

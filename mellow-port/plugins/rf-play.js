@@ -10,11 +10,15 @@
 import fs from "fs";
 
 import { songCaption, pickVideo, parseSong } from "../rf/lib/media-card.js";
+import { raiseHeaderLimit, searchYouTube, shortError } from "../rf/lib/yt-find.js";
+
+// YouTube's response headers outgrew Node's 16 KB default ("Header overflow").
+raiseHeaderLimit();
 
 export { songCaption, pickVideo };
 
 const defaultDeps = {
-  search: async (q) => (await import("yt-search")).default(q),
+  search: (q) => searchYouTube(q), // yt-search, then yt-dlp's own search
   ytAudio: async (url) => (await import("../lib/yt.js")).ytAudio(url),
   fetchBuffer: async (url) => (await import("../lib/index.js")).fetchBuffer(url),
   writeTags: async (tags, file) => (await import("node-id3")).default.write(tags, file),
@@ -56,7 +60,7 @@ export async function handlePlay(sock, msg, args = [], mellow = {}, injected = {
     await sock.sendMessage(chatID, { audio: buffer, mimetype: "audio/mp4" }, { quoted: msg });
   } catch (e) {
     console.error("[RF] play failed:", e?.message || e);
-    await sock.sendMessage(chatID, { text: `🎵 Couldn't get that song: ${e?.message || "unknown error"}` }, { quoted: msg });
+    await sock.sendMessage(chatID, { text: `🎵 Couldn't get that song: ${shortError(e)}` }, { quoted: msg });
   } finally {
     if (file) deps.removeFile(file);
   }

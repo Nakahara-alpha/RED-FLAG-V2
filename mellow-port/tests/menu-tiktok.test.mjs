@@ -172,6 +172,54 @@ test('Bing fallback pulls tiktok video links out of the results page', async () 
   assert.equal(both.length, 2);
 });
 
+test('DuckDuckGo source: video links + clean titles from its plain HTML results; its bot check is a failure, not "none"', async () => {
+  const { mod } = await tiktokModule();
+  const row = (url, title) => `<div class="result"><h2 class="result__title"><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=${encodeURIComponent(url)}&amp;rut=abc">${title}</a></h2></div>`;
+  const html = [
+    row('https://www.tiktok.com/tag/bungostraydogs', 'bungostraydogs | TikTok'),
+    row('https://www.tiktok.com/@studio.one/video/7646838219656482078', 'Dazai Osamu <b>Bungo</b> <b>Stray</b> Dogs Edit | TikTok'),
+    row('https://www.tiktok.com/@studio.one/video/7646838219656482078?lang=en', 'dup'),
+    row('https://www.tiktok.com/@chuu_ya/video/7441286502606409006', 'Chuuya &amp; Dazai &#x27;soukoku&#x27; edit #bsd #fyp - TikTok'),
+    row('https://www.tiktok.com/@quiet/video/7633111800631905568', '@quiet on TikTok'),
+  ].join('\n');
+  let asked;
+  const res = await mod.ddgTikTokSearch('bungo stray dogs edit', 8, { fetchFn: async (u) => { asked = u; return { status: 200, text: async () => html }; } });
+  assert.equal(asked, 'https://html.duckduckgo.com/html/?q=site%3Atiktok.com%20bungo%20stray%20dogs%20edit');
+  assert.deepEqual(plain(res.map((r) => [r.url, r.title, r.author])), [
+    ['https://www.tiktok.com/@studio.one/video/7646838219656482078', 'Dazai Osamu Bungo Stray Dogs Edit', '@studio.one'],
+    ['https://www.tiktok.com/@chuu_ya/video/7441286502606409006', "Chuuya & Dazai 'soukoku' edit", '@chuu_ya'],
+    ['https://www.tiktok.com/@quiet/video/7633111800631905568', 'TikTok video', '@quiet'],
+  ]);
+  await assert.rejects(mod.ddgTikTokSearch('q', 8, { fetchFn: async () => ({ status: 202, text: async () => '' }) }), /DuckDuckGo HTTP 202/);
+});
+
+test('Bing source decodes its wrapped result links (bing.com/ck/a?…&u=a1<base64>)', async () => {
+  const { mod } = await tiktokModule();
+  const wrap = (url) => `https://www.bing.com/ck/a?!&&p=x&u=a1${Buffer.from(url).toString('base64url')}&ntb=1`;
+  const html = `<h2><a href="${wrap('https://en.wikipedia.org/wiki/Bungou_Stray_Dogs')}">Wiki</a></h2>` +
+    `<h2 class="b_topTitle"><a target="_blank" href="${wrap('https://www.tiktok.com/@edits4u/video/7500000000000000001')}">Atsushi edit 🔥 | TikTok</a></h2>`;
+  const res = await mod.bingTikTokSearch('q', 8, { fetchFn: async () => ({ ok: true, text: async () => html }) });
+  assert.deepEqual(plain(res.map((r) => [r.url, r.title])), [['https://www.tiktok.com/@edits4u/video/7500000000000000001', 'Atsushi edit 🔥']]);
+});
+
+test('when TikTok search turns the server away, .tiktok sends the closest YouTube video and says so', async () => {
+  const h = await tiktokModule();
+  const fail = async () => { throw new Error('HTTP 403'); };
+  const none = await h.mod.searchTikTok('bsd edit', 5, { tikwmSearch: fail, ddgTikTokSearch: fail, bingTikTokSearch: async () => [] });
+  assert.equal(none.length, 0);
+  assert.equal(none.blocked, true);
+  const empty = await h.mod.searchTikTok('bsd edit', 5, { tikwmSearch: fail, ddgTikTokSearch: async () => [], bingTikTokSearch: async () => [] });
+  assert.equal(empty.blocked, undefined);                         // DuckDuckGo answered: genuinely nothing
+
+  const yt = [];
+  const msg = { key: { remoteJid: 'chat' } };
+  await h.mod.handleTiktok(h.sock, msg, ['bungo', 'stray', 'dogs', 'edit'], { chatID: 'chat' }, { searchTikTok: async () => none, ytv: async (_s, _m, args) => yt.push(args) });
+  assert.match(h.sent.at(-1).content.text, /TikTok's search isn't answering this server right now, so here's the closest \*YouTube\* video for "bungo stray dogs edit" instead/);
+  assert.deepEqual(plain(yt), [['bungo', 'stray', 'dogs', 'edit']]);
+  await h.mod.handleTiktok(h.sock, msg, ['search', 'bsd'], { chatID: 'chat' }, { searchTikTok: async () => none, ytv: async () => { throw new Error('lists never fall back'); } });
+  assert.match(h.sent.at(-1).content.text, /isn't answering this server right now\. Send a TikTok link instead, or try \*\.ytv bsd\*/);
+});
+
 test('.tiktok <words> sends a card then the top video; search lists, .tiktok <n> grabs one', async () => {
   const h = await tiktokModule();
   const results = [

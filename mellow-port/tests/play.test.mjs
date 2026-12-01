@@ -2,11 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadModule } from './support.mjs';
 
+const YT = await import(new URL('../rf/lib/yt-find.js', import.meta.url));
+
 const VIDEO = { title: 'Burna Boy - Last Last', author: { name: 'Burna Boy' }, timestamp: '2:52', seconds: 172, views: 98765432, ago: '2 years ago', url: 'https://youtube.com/watch?v=abc', image: 'https://i.ytimg.com/x.jpg', description: 'd' };
 
 async function harness(over = {}) {
   const mod = await loadModule('plugins/rf-play.js', {
-    stubs: { fs: { default: {} } },
+    stubs: { fs: { default: {} }, '../rf/lib/yt-find.js': { raiseHeaderLimit() {}, searchYouTube: async () => ({ videos: [] }), shortError: YT.shortError } },
     globals: { setTimeout: () => ({ unref() {} }), process: { env: {} }, console: { log() {}, warn() {}, error() {} } },
   });
   const sent = [], removed = [], tagged = [];
@@ -88,4 +90,10 @@ test('replying to a message with .play uses its text as the search', async () =>
   const h = await harness({ search: async (q) => { asked = q; return { videos: [VIDEO] }; } });
   await h.run([], { chatID: 'c@g.us', quotedMessageText: 'Rema Calm Down' });
   assert.equal(asked, 'Rema Calm Down');
+});
+
+test('.play errors are one readable line too', async () => {
+  const h = await harness({ search: async () => { throw new Error('YouTube search failed: couldn\'t reach YouTube right now; backup: yt-dlp isn\'t installed\n{"x":1}'); } });
+  await h.run(['faded']);
+  assert.equal(h.sent.at(-1).content.text, "🎵 Couldn't get that song: YouTube search failed: couldn't reach YouTube right now; backup: yt-dlp isn't installed");
 });

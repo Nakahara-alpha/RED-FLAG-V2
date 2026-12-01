@@ -7,12 +7,16 @@
 // (lib/yt.js ytVideo = yt-dlp + cookies.txt, lib/ffmpeg.js toVideo).
 import fs from "fs";
 import { songCaption, mediaCaption, pickVideo, youtubeId } from "../rf/lib/media-card.js";
+import { raiseHeaderLimit, searchYouTube, shortError } from "../rf/lib/yt-find.js";
+
+// YouTube's response headers outgrew Node's 16 KB default ("Header overflow").
+raiseHeaderLimit();
 
 const MAX_SEARCH_SECONDS = 20 * 60;        // search picks; direct links are not limited
 const MAX_INLINE_VIDEO = 64 * 1024 * 1024; // bigger files go as a document
 
 const defaultDeps = {
-  search: async (q) => (await import("yt-search")).default(q),
+  search: (q) => searchYouTube(q), // yt-search, then yt-dlp's own search
   ytVideo: async (url) => (await import("../lib/yt.js")).ytVideo(url),
   toVideo: async (buf) => (await import("../lib/ffmpeg.js")).toVideo(buf, "mp4"),
   fetchBuffer: async (url) => (await import("../lib/index.js")).fetchBuffer(url),
@@ -66,7 +70,7 @@ export async function handleYtv(sock, msg, args = [], mellow = {}, injected = {}
     }
   } catch (e) {
     console.error("[RF] ytv failed:", e?.message || e);
-    await sock.sendMessage(chatID, { text: `🎬 Couldn't get that video: ${e?.message || "unknown error"}` }, { quoted: msg });
+    await sock.sendMessage(chatID, { text: `🎬 Couldn't get that video: ${shortError(e)}` }, { quoted: msg });
   } finally {
     if (file) deps.removeFile(file);
   }

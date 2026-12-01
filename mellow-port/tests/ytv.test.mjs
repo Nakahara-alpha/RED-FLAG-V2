@@ -2,12 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadModule } from './support.mjs';
 
+const YT = await import(new URL('../rf/lib/yt-find.js', import.meta.url));
+
 const plain = (v) => JSON.parse(JSON.stringify(v));
 const HIT = { title: 'あぶく', author: { name: 'Artist' }, timestamp: '4:01', seconds: 241, views: 1200000, ago: '1 year ago', url: 'https://youtube.com/watch?v=AAAAAAAAAAA', image: 'https://i.ytimg.com/a.jpg' };
 
 async function harness(over = {}) {
   const mod = await loadModule('plugins/rf-ytv.js', {
-    stubs: { fs: { default: {} } },
+    stubs: { fs: { default: {} }, '../rf/lib/yt-find.js': { raiseHeaderLimit() {}, searchYouTube: async () => ({ videos: [] }), shortError: YT.shortError } },
     globals: { setTimeout: () => ({ unref() {} }), process: { env: {} }, console: { log() {}, warn() {}, error() {} } },
   });
   const sent = [], removed = [], searched = [], downloaded = [];
@@ -80,4 +82,10 @@ test('replying to a message with .ytv uses its link or text', async () => {
   const h = await harness();
   await h.run([], { chatID: 'c', quotedMessageText: 'Ado - Usseewa' });
   assert.equal(h.searched[0], 'Ado - Usseewa');
+});
+
+test('a failed search shows one readable line, never the raw request dump', async () => {
+  const h = await harness({ search: async () => { throw new Error('Parse Error: Header overflow\n{\n  "protocol": "https:",\n  "host": "www.youtube.com"\n}'); } });
+  await h.run(['bungo', 'stray', 'dogs', 'edit']);
+  assert.equal(h.sent.at(-1).content.text, "🎬 Couldn't get that video: YouTube's reply was too large to read");
 });
