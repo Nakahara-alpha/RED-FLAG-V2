@@ -27,6 +27,8 @@ export const SUDO_BLOCKED = new Set([
   'task', 'tasks', 'cron',
   // disk cleanup
   'clean', 'cleanup', 'storage',
+  // the owner's own phone calls
+  'callblock', 'blockcall', 'blockcalls', 'anticall', 'nocall',
   // AI setup / status. Sudo helpers can still talk to NEXUS normally, but the
   // .ai shortcut and provider/model controls belong to the real owner.
   'ai', 'ask', 'gpt', 'aimodel', 'model', 'setmodel', 'aiprovider', 'provider',

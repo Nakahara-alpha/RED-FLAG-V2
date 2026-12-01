@@ -87,6 +87,19 @@ const SESSION_VALIDATE_BLOCK = [
   `    // RF-PATCH:session-validate END`,
 ].join("\n");
 
+// Crash-safe session storage (rf/lib/auth-state.js): Baileys' multi-file store
+// rewrites key files in place, so a full disk or a kill mid-write empties them —
+// the "online, but doesn't see my commands" break. Same files, atomic writes.
+// Falls back to Baileys' own store if ours can't load.
+const AUTH_STATE_BLOCK = [
+  `  // RF-PATCH:auth-state START`,
+  `  // RF-ORIGINAL:  const { state, saveCreds } = await useMultiFileAuthState("session");`,
+  `  const { state, saveCreds } = await import("./rf/lib/auth-state.js")`,
+  `    .then((m) => m.useSafeMultiFileAuthState("session"))`,
+  `    .catch((e) => { console.error("[RF-SESSION] safe session store unavailable, using Baileys':", e.message); return useMultiFileAuthState("session"); });`,
+  `  // RF-PATCH:auth-state END`,
+].join("\n");
+
 const SESSION_GUARD_BLOCK = [
   `  // RF-PATCH:session-guard START`,
   `  try { (await import("./rf/lib/session-guard.js")).attachSessionGuard(sock, state); }`,
@@ -99,6 +112,7 @@ const PATCHES = [
   { marker: "RF-PATCH:socket-health", file: "index.js", anchor: `    markOnlineOnConnect: process.env.ALWAYS_ONLINE === "true" || false,`, where: "after", block: SOCKET_HEALTH_BLOCK },
   { marker: "RF-PATCH:session", file: "index.js", anchor: `    await initSession(process.env.SESSION_ID);`, where: "replace", block: SESSION_BLOCK },
   { marker: "RF-PATCH:session-validate", file: "index.js", anchor: `    await validateCreds();`, where: "replace", block: SESSION_VALIDATE_BLOCK },
+  { marker: "RF-PATCH:auth-state", file: "index.js", anchor: `  const { state, saveCreds } = await useMultiFileAuthState("session");`, where: "replace", block: AUTH_STATE_BLOCK },
   { marker: "RF-PATCH:session-guard", file: "index.js", anchor: `  sock.ev.on("creds.update", saveCreds);`, where: "after", block: SESSION_GUARD_BLOCK },
   { marker: "RF-PATCH:nexus-wake", file: "lib/handlers.js", anchor: `  if (usedPrefix) {`, where: "before", block: WAKE_BLOCK },
 ];

@@ -39,6 +39,7 @@ const SECTIONS = [
     ['vv', 'vv [me] (reply to view-once)', 'Re-open a view-once (photo/video/voice/text)', 'reply → vv me'],
     ['vo', 'vo <text> · (reply) · to <number> <text>', 'Send a view-once TEXT', 'vo the wifi password is 1234', ['votext', 'once']],
     ['antivo', 'antivo on/off · global on/off · mode all/text', 'Auto-save view-once msgs to your DM', 'antivo global on', ['antiviewonce', 'avo']],
+    ['callblock', 'callblock [@user|reply|number] · group · list · off <n> · all on|off · msg <text>', "Auto-end calls from chosen people/groups, or all calls (do-not-disturb)", 'callblock @user', ['blockcall', 'blockcalls', 'anticall', 'nocall']],
   ]],
   ['💾', 'SAVE & CAPTURE', [
     ['pin', 'pin [tag] (reply) · pin get <id>', 'Save a replied msg (text or media)', 'reply → pin recipes'],
@@ -127,7 +128,7 @@ const SECTIONS = [
   ]],
   ['⚙️', 'SYSTEM', [
     ['ping', 'ping', 'Latency + uptime', 'ping'],
-    ['session', 'session · session backup · session id', 'Session health, backups, your own RF~ session ID', 'session', ['sessionid', 'sid']],
+    ['session', 'session · backup · id · repair · relink', 'Session health, backups, your own RF~ session ID; repair or re-link by code if the bot stops seeing your messages', 'session', ['sessionid', 'sid']],
     ['clean', 'clean · clean deep', 'Free disk space now + see what uses it (auto every 30 min)', 'clean', ['cleanup', 'storage']],
     ['update', 'update', 'Pull the latest code from GitHub & restart', 'update', ['upgrade']],
     ['nexus', 'nexus <anything> · memory · reset · auto on|off|now|freedom watch|free|full|every 2h|quiet 23-8|orders add <text>', 'Your AI brain — talk naturally; it acts with its tools, remembers, schedules, and on autopilot checks in on you with free will', 'nexus auto on', ['nx']],

@@ -18,6 +18,8 @@
 //      usable, and never stops PM2 — a failed boot waits, then restarts.
 //   6. Stops a copy that keeps getting "connection replaced" (two bots on one
 //      session corrupt it for everyone).
+//   7. Starts the decrypt watchdog (rf/services/decrypt-watch.js) on every
+//      socket, and lets a self re-link (rf/lib/relink.js) swap sessions.
 import fs from "fs";
 import path from "path";
 import zlib from "zlib";
@@ -99,7 +101,7 @@ export function markDead(creds, root = rootDir()) {
   writeJsonAtomic(deadFile(root), list.slice(-20));
 }
 export const sessionState = (root = rootDir()) => readJson(stateFile(root), {});
-function updateState(patch, root = rootDir()) {
+export function updateState(patch, root = rootDir()) {
   try { writeJsonAtomic(stateFile(root), { ...sessionState(root), ...patch }); } catch (e) { warn("state not saved:", e.message); }
 }
 
@@ -164,6 +166,15 @@ export function snapshot(root = rootDir()) {
   for (const old of listSnapshots(root).slice(KEEP_SNAPSHOTS)) fs.rmSync(old, { recursive: true, force: true });
   updateState({ lastSnapshotAt: Date.now(), account: accountOf(checked.creds) }, root);
   return { ok: true, files, skipped, path: path.join(base, name) };
+}
+/** Swap a fully linked session folder in as the live one (self re-link). */
+export function adoptSession(fromDir, { root = rootDir(), label = "relinked" } = {}) {
+  const checked = inspectDir(fromDir);
+  if (!checked.ok) throw new Error(`the new link isn't usable: ${checked.reason}`);
+  const dir = sessionDir(root);
+  if (fs.existsSync(dir)) moveAside(dir, label, root);
+  fs.renameSync(fromDir, dir);
+  return checked.creds;
 }
 function restoreNewestSnapshot(root) {
   for (const snap of listSnapshots(root)) {
@@ -388,6 +399,11 @@ export function attachSessionGuard(sock, state, { root = rootDir(), exit = (c) =
     } catch (e) { warn(`couldn't get a pairing code: ${e.message}`); pairingRequested = null; }
   };
   if (!isLinked(state?.creds) && pairNumber) setTimeout(() => { void askCode(); }, 4000).unref?.();
+  // Notice (and repair) messages from your own phone that can't be decrypted:
+  // the "online, but doesn't see my commands" break.
+  void import("../services/decrypt-watch.js")
+    .then((m) => m.watchDecryption(sock, state))
+    .catch((e) => warn("decrypt watchdog not attached:", e.message));
 
   sock.ev.on("connection.update", async ({ connection, lastDisconnect, qr }) => {
     if (qr) void askCode();
@@ -403,6 +419,10 @@ export function attachSessionGuard(sock, state, { root = rootDir(), exit = (c) =
     }
     if (connection !== "close") return;
     const status = lastDisconnect?.error?.output?.statusCode;
+    if (status === 401 && globalThis.__rfRelinking) {
+      log("the old link was removed after the re-link; the new one takes over on restart");
+      return;
+    }
     if (status === 401) {
       // Logged out. Mellow would idle forever; retire it so a restart can't re-use it.
       const creds = state?.creds;

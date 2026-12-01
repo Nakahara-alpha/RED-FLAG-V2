@@ -285,3 +285,45 @@ test('.session id goes only to the owner\'s own chat; non-owner devices are refu
   await run(['backup']);
   assert.match(sent.at(-1).text, /snapshot saved \(12 files\)/);
 });
+
+test('.session shows whether your messages decrypt; .session repair / relink run on demand', async () => {
+  const sent = [];
+  const mod = await loadModule('rf/commands/session.js', {
+    stubs: {
+      fs: { default: { mkdirSync() {} } }, path: { default: path },
+      '../lib/helpers.js': { PREFIX: () => '.', ownerJid: () => 'self@s.whatsapp.net', fmtDT: (t) => `T${t}`,
+        async reply(sock, msg, c) { return sock.sendMessage(msg.key.remoteJid, { text: c }); } },
+      '../lib/session-guard.js': {
+        sessionStatus: () => ({ ok: true, account: '2348000000001', state: { lastOpenAt: 5 }, snapshots: 1, sessionIdKind: 'rf', pairing: false, loggedOut: 0 }),
+        snapshot() {}, exportFiles() {}, encodeSessionId() {}, rootDir: () => '/fixture',
+      },
+    },
+  });
+  const sock = { sendMessage: async (jid, content) => { sent.push({ jid, text: content.text }); } };
+  const run = (args, deps = {}) => mod.handleSession(sock, { key: { remoteJid: 'self@s.whatsapp.net', fromMe: true } }, args, {}, deps);
+
+  await run([], { health: async () => ({ decrypt: { broken: true, fails: 4, since: 7, reason: 'Bad MAC', step: 1, stepAt: 9 }, store: { unsaved: 3, lastError: 'ENOSPC' } }) });
+  assert.match(sent.at(-1).text, /Reading your messages: ⚠️ 4 failed since T7 \(Bad MAC\) · keys repaired T9/);
+  assert.match(sent.at(-1).text, /⚠️ 3 session key\(s\) not on disk yet \(ENOSPC\)/);
+  assert.match(sent.at(-1).text, /\.session relink\* — move me to a fresh link/);
+  await run([], { health: async () => ({ decrypt: { broken: false, step: 0, fixedAt: 11, fixedBy: 're-link' }, store: { unsaved: 0 } }) });
+  assert.match(sent.at(-1).text, /Reading your messages: ✅ fine \(last fix: re-link, T11\)/);
+  await run([], { health: async () => null });            // health unavailable → status still works
+  assert.match(sent.at(-1).text, /✅ healthy/);
+
+  let asked = null;
+  await run(['repair'], { repair: async (v, why) => { asked = why; return { done: ['pending keys saved', 'pre-keys checked'] }; } });
+  assert.equal(asked, 'manual');
+  assert.match(sent.at(-1).text, /Session check done:\* pending keys saved, pre-keys checked/);
+
+  const started = [];
+  const relink = { relinkRunning: () => started.length > 0, startRelink: async (o) => { started.push(o); await o.dm('code here'); } };
+  await run(['relink'], { relink });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(started.length, 1);
+  assert.equal(started[0].manual, true);
+  assert.ok(sent.some((s) => s.jid === 'self@s.whatsapp.net' && s.text === 'code here'));
+  assert.match(sent.find((s) => /Sending a link code/.test(s.text)).text, /Link with phone number instead/);
+  await run(['relink'], { relink });
+  assert.match(sent.at(-1).text, /already waiting for its code/);
+});

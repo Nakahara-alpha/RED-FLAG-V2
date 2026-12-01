@@ -104,12 +104,12 @@ async function runnerModule() {
     stubs: {
       '../commands/productivity.js': { nextOccurrence },
       '../db/queries.js': { dueNexusTasks: () => [], markNexusTask() {}, rescheduleNexusTask() {} },
-      '../lib/helpers.js': { fmtDT: fmt, dmOwner: async () => {} },
+      '../lib/helpers.js': { fmtDT: fmt, dmOwner: async () => {}, wat },
     },
   });
 }
 
-test('runner: one-shots fire once; repeats move to the next slot first; stale slots are skipped', async () => {
+test('runner: one-shots fire once; repeats move to the next slot first; a slot missed today still runs late', async () => {
   const R = await runnerModule();
   const marked = [], moved = [], ranCmd = [], ranAi = [];
   const tasks = [
@@ -117,16 +117,28 @@ test('runner: one-shots fire once; repeats move to the next slot first; stale sl
     { id: 2, chat_id: 'g@g.us', kind: 'command', instruction: 'airing', run_at: NOW - 3 * 3600000, schedule: JSON.stringify({ type: 'daily', hh: 14, mm: 40 }) },
     { id: 3, chat_id: 'me@s.whatsapp.net', kind: null, instruction: 'pep talk', run_at: NOW - 1000, schedule: null },
     { id: 4, chat_id: 'g@g.us', kind: 'command', instruction: 'ping', run_at: NOW - 5 * 3600000, schedule: JSON.stringify({ type: 'interval', ms: 3600000 }) },
+    // offline since yesterday 20:00; today's 20:00 hasn't come yet → yesterday's is dropped
+    { id: 5, chat_id: 'g@g.us', kind: 'command', instruction: 'airing', run_at: Date.UTC(2026, 10, 30, 19, 0), schedule: JSON.stringify({ type: 'daily', hh: 20, mm: 0 }) },
+    // offline for two days across today's 09:00 → today's goes out late, once
+    { id: 6, chat_id: 'g@g.us', kind: 'command', instruction: 'airing', run_at: Date.UTC(2026, 10, 29, 8, 0), schedule: JSON.stringify({ type: 'daily', hh: 9, mm: 0 }) },
+    // weekly Monday slot missed yesterday → dropped
+    { id: 7, chat_id: 'g@g.us', kind: 'command', instruction: 'news', run_at: Date.UTC(2026, 10, 30, 7, 0), schedule: JSON.stringify({ type: 'weekly', dow: 1, hh: 8, mm: 0 }) },
   ];
   const ran = await R.fireDueTasks({}, NOW, {
     due: () => tasks, mark: (id, st) => marked.push([id, st]), reschedule: (id, at) => moved.push([id, fmt(at)]),
     runCommand: async (_s, t) => ranCmd.push(t.id), runNexus: async (_s, t) => ranAi.push(t.id),
   });
-  assert.deepEqual(plain(moved), [[1, '2026-12-02 17:39'], [2, '2026-12-02 14:40'], [4, '2026-12-01 18:40']]);
+  assert.deepEqual(plain(moved), [[1, '2026-12-02 17:39'], [2, '2026-12-02 14:40'], [4, '2026-12-01 18:40'],
+    [5, '2026-12-01 20:00'], [6, '2026-12-02 09:00'], [7, '2026-12-07 08:00']]);
   assert.deepEqual(plain(marked), [[3, 'fired']]);
-  assert.deepEqual(plain(ranCmd), [1, 4]); // #2 missed by 3h while offline → skipped, not posted late
+  assert.deepEqual(plain(ranCmd), [1, 2, 4, 6]); // #2 missed by 3h → still today → posted late; #5/#7 were earlier days
   assert.deepEqual(plain(ranAi), [3]);
-  assert.deepEqual(plain(ran), [1, 3, 4]);
+  assert.deepEqual(plain(ran), [1, 2, 3, 4, 6]);
+  // A 23:59 slot caught just after midnight still counts.
+  const late = Date.UTC(2026, 11, 1, 23, 4); // 00:04 WAT on the 2nd
+  assert.equal(R.stillDueToday({ type: 'daily', hh: 23, mm: 59 }, Date.UTC(2026, 11, 1, 22, 59), late), true);
+  assert.equal(R.stillDueToday({ type: 'daily', hh: 23, mm: 0 }, Date.UTC(2026, 11, 1, 22, 0), late), false);
+  assert.equal(R.stillDueToday({ type: 'interval', ms: 3600000 }, 0, late), true);
 });
 
 test('runner: a failing command task tells the owner how to stop it', async () => {

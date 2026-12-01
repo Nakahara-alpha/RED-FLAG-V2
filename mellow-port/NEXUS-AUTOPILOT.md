@@ -15,7 +15,7 @@ Runs in the chat where you set it. Times are WAT. Survives restarts.
 
 - **Command tasks** run the command directly with no AI, so they're instant and free.
 - **"ask" tasks** wake NEXUS with your instruction.
-- **Missed slots:** if the bot was offline for a daily or weekly slot, that run is skipped rather than posted late.
+- **Missed slots:** if the bot was offline at a daily or weekly slot, it still posts late as long as it's the same day (WAT), once. Slots from earlier days are dropped, so there's never a burst. The same goes for `.every` reminders.
 - **Failures:** a command that fails DMs you with how to stop it.
 - **Off-limits:** session, menu, restart, update, setvar, plugin, `.task` itself, and so on can't be scheduled.
 - **Who can use it:** owner only (blocked for sudo).
@@ -89,7 +89,7 @@ You can also just tell NEXUS ("check in on me every 2 hours", "keep an eye on Ni
 
 ## Tests
 126/126 (`node --experimental-vm-modules --test mellow-port/tests/*.test.mjs`). New suites:
-- `scheduling.test.mjs`: parsing, `.task`, the runner (repeats, stale-slot skip, failure note), `.airing daily`
+- `scheduling.test.mjs`: parsing, `.task`, the runner (repeats, same-day late posting, failure note), `.airing daily`
 - `autopilot.test.mjs`: snapshot, quiet hours, when it stays silent, free-will levels and caps, the "on my own" footer, `.nexus auto`
 - `nexus-loop.test.mjs`: parallel calls, repeat handling, send_update, autopilot tool refusal, repeating/command `schedule_action`
 

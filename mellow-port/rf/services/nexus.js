@@ -1513,6 +1513,7 @@ const KEY_COMMAND_HINTS = new Map([
   ['p', 'p — Pinterest by keyword, NO attachment needed: "p jjba" sends pictures, "p sticker jjba 20" makes 20 jjba STICKERS; add "from 51" to start at result #51'],
   ['gif', 'gif — Giphy by keyword, NO attachment needed: "gif cat" sends an autoplaying GIF, "gif sticker cat 5" makes 5 cat STICKERS; add "from 21" to start at result #21'],
   ['block', 'block <number / reply / @mention> — block that person at the account level; works in ANY chat, DMs included'],
+  ['callblock', 'callblock <number / reply / @mention> — auto-END that person\'s calls (they can still text). "callblock" alone in someone\'s DM = them; "callblock group" = group calls in this group; "callblock all on/off" = decline every call (do-not-disturb); "callblock list"; "callblock off <n>". Use it for "stop X from calling me" (block is only for "block X" entirely)'],
   ['unblock', 'unblock <number / reply / @mention> — lift a block; works in ANY chat, DMs included'],
   ['setsudo', 'setsudo <number / reply / @mention> — trusted-helper access (everyday commands only, never group-destructive or bot-security ones)'],
   ['delsudo', 'delsudo <number / reply / @mention> — remove someone from sudo'],

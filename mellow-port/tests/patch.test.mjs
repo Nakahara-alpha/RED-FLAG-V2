@@ -74,7 +74,7 @@ test('hooks attach before a greeting can fail on an otherwise connected socket',
 test('session stamps replace Mellow\'s loader and strip back to the original lines', async () => {
   const h = await patcher();
   const results = h.patch.apply();
-  for (const m of ['RF-PATCH:session', 'RF-PATCH:session-validate', 'RF-PATCH:session-guard']) {
+  for (const m of ['RF-PATCH:session', 'RF-PATCH:session-validate', 'RF-PATCH:auth-state', 'RF-PATCH:session-guard']) {
     assert.equal(results.find(r => r.marker === m).status, 'applied');
   }
   const src = h.files.get(path.join(root, 'index.js'));
@@ -83,6 +83,9 @@ test('session stamps replace Mellow\'s loader and strip back to the original lin
   assert.match(code, /rfSession\.prepareSession\(process\.env\.SESSION_ID\)/);
   assert.match(code, /markOnlineOnConnect[^\n]*\n[\s\S]*?\.\.\.\(globalThis\.__rfPairing \|\| \{\}\),/); // pairing overrides come after Mellow's browser
   assert.match(code, /sock\.ev\.on\("creds\.update", saveCreds\);\n  try \{ \(await import\("\.\/rf\/lib\/session-guard\.js"\)\)\.attachSessionGuard\(sock, state\)/);
+  // Session keys go through the crash-safe store, with Baileys' own as the fallback.
+  assert.doesNotMatch(code, /^  const \{ state, saveCreds \} = await useMultiFileAuthState\("session"\);/m);
+  assert.match(code, /const \{ state, saveCreds \} = await import\("\.\/rf\/lib\/auth-state\.js"\)\n\s+\.then\(\(m\) => m\.useSafeMultiFileAuthState\("session"\)\)\n\s+\.catch\([^\n]*return useMultiFileAuthState\("session"\); \}\);/);
   // Re-applying without git strips each stamp back to the original line first.
   h.patch.apply();
   assert.equal(h.files.get(path.join(root, 'index.js')), src);

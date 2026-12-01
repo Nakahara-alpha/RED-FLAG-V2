@@ -5,12 +5,34 @@
 //               morning in a group). No AI involved, so it's instant and free.
 // Repeating tasks (schedule JSON: daily / weekly / interval) stay pending and
 // just move to their next slot BEFORE running (at-most-once per slot). A daily
-// or weekly slot missed by over an hour (bot offline) is skipped, not fired late.
+// or weekly slot missed while the bot was offline still runs late as long as
+// it's the same day (WAT); slots from earlier days are dropped, never a burst.
 import { nextOccurrence } from '../commands/productivity.js';
 import { dueNexusTasks, markNexusTask, rescheduleNexusTask } from '../db/queries.js';
-import { fmtDT, dmOwner } from '../lib/helpers.js';
+import { fmtDT, dmOwner, wat } from '../lib/helpers.js';
 
-export const STALE_MS = 60 * 60 * 1000;
+const LATE_GRACE_MS = 10 * 60 * 1000; // a 23:59 slot caught at 00:00 still counts
+
+/** The newest slot at or before `now`, walking forward from the due slot `slotAt`. */
+export function latestSlot(schedule, slotAt, now) {
+  let s = slotAt;
+  for (let i = 0; i < 1000; i++) {
+    const n = nextOccurrence(schedule, s);
+    if (!n || n > now) break;
+    s = n;
+  }
+  return s;
+}
+
+/**
+ * Should a due repeating slot still run? Intervals always; daily/weekly only if
+ * the newest missed slot was today (WAT): late is fine, yesterday's is not.
+ */
+export function stillDueToday(schedule, slotAt, now) {
+  if (!schedule || schedule.type === 'interval') return true;
+  const s = latestSlot(schedule, slotAt, now);
+  return now - s <= LATE_GRACE_MS || wat(s).format('YYYY-MM-DD') === wat(now).format('YYYY-MM-DD');
+}
 const roleOf = (t) => (t.created_by === 'owner' || !t.created_by || /^autopilot:/.test(t.created_by) ? 'owner' : 'member');
 
 export function describeSchedule(schedule) {
@@ -84,7 +106,7 @@ export async function fireDueTasks(sock, now = Date.now(), deps = {}) {
       const next = nextOccurrence(schedule, now);
       if (!next) { d.mark(t.id, 'cancelled'); continue; }
       d.reschedule(t.id, next);
-      if (schedule.type !== 'interval' && now - t.run_at > STALE_MS) continue; // missed while offline
+      if (!stillDueToday(schedule, t.run_at, now)) continue; // only earlier days' slots were missed
     } else {
       d.mark(t.id, 'fired');
     }

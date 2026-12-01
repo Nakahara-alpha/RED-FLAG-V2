@@ -33,7 +33,6 @@ const TEXT_RETENTION_MS = (parseInt(process.env.TEXT_RETENTION_DAYS, 10) || 30) 
 // Storage cap (HARDEN #4): default 500 MB, override MEDIA_CAP_MB
 const MEDIA_CAP_BYTES = (parseInt(process.env.MEDIA_CAP_MB, 10) || 500) * 1024 * 1024;
 const MISSED_NOTE_MS = 10 * 60 * 1000;   // one-shots later than this get a "(missed)" note
-const RECURRING_SKIP_MS = 60 * 60 * 1000; // daily/weekly later than this roll forward silently
 const BOOT_TS = Date.now();
 
 let sock = null;
@@ -140,9 +139,13 @@ async function firePomodoro(now) {
 
 // ── recurring reminders ──────────────────────────────────────────────────────
 // HARDEN #1: slots missed while offline roll forward to the next occurrence —
-// never a burst. Very late daily/weekly slots (>1h) skip the DM entirely.
+// never a burst. A daily/weekly slot missed earlier TODAY (WAT) still goes out
+// late, once; slots from earlier days are dropped.
 async function fireRecurring(now) {
-  for (const r of dueRecurring(now)) {
+  const due = dueRecurring(now);
+  if (!due.length) return;
+  const { stillDueToday } = await import('./task-runner.js');
+  for (const r of due) {
     let schedule = null;
     try { schedule = JSON.parse(r.schedule); } catch { /* handled below */ }
     if (!schedule) {
@@ -150,8 +153,7 @@ async function fireRecurring(now) {
       bumpRecurring(r.id, now + 24 * 3600 * 1000); // don't spin on a bad row
       continue;
     }
-    const tooStale = schedule.type !== 'interval' && now - r.next_at > RECURRING_SKIP_MS;
-    if (!tooStale) {
+    if (stillDueToday(schedule, r.next_at, now)) {
       await dmOwner(sock, `🔁 *${r.text}*\n_(${r.label} — #${r.id}, stop with "every stop ${r.id}")_`);
     }
     bumpRecurring(r.id, nextOccurrence(schedule, now));

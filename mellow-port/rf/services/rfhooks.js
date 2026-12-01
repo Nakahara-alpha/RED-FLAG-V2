@@ -12,6 +12,7 @@ import { brandContent } from "../branding.mjs";
 import { startSocketHealth } from "./socket-health.js";
 import { captureViewOnce, cacheViewOnceMedia } from "../commands/viewonce.js";
 import { handleTttMessage } from "../commands/ttt.js";
+import { handleCalls } from "../commands/callblock.js";
 
 export async function attachRf(sock) {
   console.log(`[RF] bot account: ${sock?.user?.id || "?"} (lid: ${sock?.user?.lid || "none"})`);
@@ -144,6 +145,13 @@ export async function attachRf(sock) {
     }
   });
 
+  // Call block: decline calls from the people / groups on the list (.callblock)
+  // the moment they ring. Declining on this linked device ends it everywhere.
+  sock.ev.on("call", async (calls) => {
+    try { await handleCalls(sock, calls); }
+    catch (e) { console.error("[RF-CALL] call block failed:", e.message); }
+  });
+
   // Backfill: WhatsApp on-demand / bootstrap history (opt-in via HISTORY_SYNC=1).
   attachHistorySync(sock);
 
@@ -152,7 +160,7 @@ export async function attachRf(sock) {
   void syncSavedContacts(sock);
 
   console.log(
-    "[RF] hooks attached — scheduler + live msg-cache + antiword + view-once capture + brand scrub" +
+    "[RF] hooks attached — scheduler + live msg-cache + antiword + view-once capture + call block + brand scrub" +
       (process.env.HISTORY_SYNC === "1" ? " + history sync" : ""),
   );
 }
