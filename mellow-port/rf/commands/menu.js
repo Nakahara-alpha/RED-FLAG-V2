@@ -121,6 +121,9 @@ const SECTIONS = [
     ['stats', 'stats', 'Most active members + peak hour', 'stats'],
     ['poll', 'poll <q> | <opt1> | <opt2>', 'Native poll', 'poll lunch? | rice | beans'],
   ]],
+  ['🎮', 'GAMES', [
+    ['ttt', 'ttt @someone · ttt open · ttt ai [easy|medium|hard|impossible] · add 4/5 for big boards', 'Tic-tac-toe vs friends or NEXUS — send the square number to move', 'ttt ai hard', ['tictactoe', 'xo']],
+  ]],
   ['⚙️', 'SYSTEM', [
     ['ping', 'ping', 'Latency + uptime', 'ping'],
     ['session', 'session · session backup · session id', 'Session health, backups, your own RF~ session ID', 'session', ['sessionid', 'sid']],
@@ -230,7 +233,7 @@ export const LIVE_INFO = new Map(Object.entries({
 }));
 const CATEGORY_SECTION = [
   [/download/i, 'DOWNLOADS'], [/media|sticker|audio|video|music/i, 'MEDIA'], [/group|admin/i, 'GROUP ADMIN'],
-  [/owner|bot|vars?|sudo|config|dev/i, OWNER], [/util|tool|fun|general|game|misc/i, TOOLS], [/ai|nexus/i, 'AI'],
+  [/game/i, 'GAMES'], [/owner|bot|vars?|sudo|config|dev/i, OWNER], [/util|tool|fun|general|misc/i, TOOLS], [/ai|nexus/i, 'AI'],
 ];
 const tidy = (d) => {
   const t = String(d || '').replace(/\s+/g, ' ').trim().replace(/[.!]+$/, '');

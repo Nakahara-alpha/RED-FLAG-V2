@@ -11,6 +11,7 @@ import { checkAntiword } from "./antiword.js";
 import { brandContent } from "../branding.mjs";
 import { startSocketHealth } from "./socket-health.js";
 import { captureViewOnce, cacheViewOnceMedia } from "../commands/viewonce.js";
+import { handleTttMessage } from "../commands/ttt.js";
 
 export async function attachRf(sock) {
   console.log(`[RF] bot account: ${sock?.user?.id || "?"} (lid: ${sock?.user?.lid || "none"})`);
@@ -131,6 +132,15 @@ export async function attachRf(sock) {
       catch (e) { console.error("[RF-VV] view-once save failed:", e.message); }
       try { await captureViewOnce(sock, m, { prefetched: saved?.buffer }); }
       catch (e) { console.error("[RF] view-once capture failed:", e.message); }
+    }
+  });
+
+  // Tic-tac-toe: plain-message moves ("5"), accept / join / rematch. Cheap
+  // no-op unless a game (or a recent one) exists in that chat.
+  sock.ev.on("messages.upsert", async (ev) => {
+    for (const m of ev?.messages || []) {
+      try { await handleTttMessage(sock, m, ev?.type); }
+      catch (e) { console.error("[RF-TTT] move failed:", e.message); }
     }
   });
 

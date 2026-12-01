@@ -1414,6 +1414,7 @@ const KEY_COMMAND_HINTS = new Map([
   ['setsudo', 'setsudo <number / reply / @mention> — trusted-helper access (everyday commands only, never group-destructive or bot-security ones)'],
   ['delsudo', 'delsudo <number / reply / @mention> — remove someone from sudo'],
   ['asticker', 'asticker — SOUND sticker (plays when tapped): reply to a video with sound → sticker with its audio; reply to a voice note/song to save its sound, then reply to any sticker/image/silent video with asticker to add it. Options mix freely: "crop" fills the square instead of bars (landscape clips!), "crop left/right/top/bottom" picks the part kept, a corner like "crop bottom left" keeps just that quarter, "2x"/"3x" zooms in tighter, "crop 30% 80%" is an exact spot (across, down), "1:05" starts picture+sound at 1:05, "video 0:12" / "sound 1:05" move just one, "8s" sets the length (max 15), "saved" uses the saved sound on a video — e.g. "asticker crop right video 0:12 sound 1:05 6s"'],
+  ['ttt', 'ttt — TIC-TAC-TOE: "ttt ai hard" = he plays YOU (levels easy/medium/hard/impossible; add 4 or 5 for a bigger board, "second" to let you open); "ttt @someone" challenges a person; "ttt open" lets anyone join. Moves are plain numbers he sends himself — never move for him. Use it for any "let\'s play tic tac toe / xo" ask'],
   ['toimg', 'toimg — convert the replied sticker back to an image'],
   ['take', 'take — repack the replied sticker'],
   ['menu', 'menu — full command list; for command questions use get_commands, never run menu in the chat'],
