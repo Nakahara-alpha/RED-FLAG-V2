@@ -3,7 +3,7 @@
 // so this runs every time Mellow connects — including after a reconnect, which
 // creates a fresh socket.
 import { setSock, startScheduler } from "./scheduler.js";
-import { getText, contentTypeOf, senderPhoneJid, resolvePhoneJid, wat, isLiveUpsert } from "../lib/helpers.js";
+import { getText, contentTypeOf, senderPhoneJid, resolvePhoneJid, wat, isLiveUpsert, mediaLabel } from "../lib/helpers.js";
 import { cacheMsg, bumpStat } from "../db/queries.js";
 import { attachHistorySync } from "./history.js";
 import { syncSavedContacts } from "../lib/contact-sync.js";
@@ -64,12 +64,15 @@ export async function attachRf(sock) {
       try {
         if (!m?.key?.id || !m.key.remoteJid || m.key.remoteJid === "status@broadcast") continue;
         const text = getText(m.message);
-        if (!text) continue;
+        // Media is remembered too, as a short tag (‹sticker›, ‹photo› caption,
+        // ‹voice note 0:07›…), so NEXUS knows it was sent and by whom.
+        const media = mediaLabel(m.message);
+        if (!text && !media) continue;
         // RF-IN confirms an upsert reached this process; arguments are never logged.
         const prefixes = process.env.PREFIX
           ? String(process.env.PREFIX).split(",").map(p => p.trim()).filter(Boolean)
           : [".", "!"];
-        if (process.env.RF_DIAG === "1" && (prefixes.some(p => text.startsWith(p)) || /^nexus\b/i.test(text.trim()))) {
+        if (process.env.RF_DIAG === "1" && text && (prefixes.some(p => text.startsWith(p)) || /^nexus\b/i.test(text.trim()))) {
           const sent = Number(m.messageTimestamp?.low ?? m.messageTimestamp ?? 0);
           const age = sent ? `${Math.round((Date.now() - (sent > 1e12 ? sent : sent * 1000)) / 1000)}s` : "?";
           console.log(`[RF-IN] ${ev.type || "-"} age=${age} chat=${m.key.remoteJid} fromMe=${!!m.key.fromMe} sender=${m.key.participant || m.key.remoteJid} command=${JSON.stringify(text.trim().split(/\s+/)[0].slice(0, 32))}`);
@@ -83,14 +86,14 @@ export async function attachRf(sock) {
           sender,
           push_name: m.pushName || null,
           type: contentTypeOf(m.message),
-          content: text,
+          content: media ? (text ? `${media} ${text}` : media) : text,
           media_path: null,
           from_me: m.key.fromMe ? 1 : 0,
           ts: tsSec > 0 ? tsSec * 1000 : Date.now(),
         });
         // Group activity: count live, non-owner text messages once. Replayed
         // history ("append") is skipped so a reconnect cannot double-count.
-        if (isLiveUpsert(ev?.type, m) && sender && !m.key.fromMe && m.key.remoteJid.endsWith("@g.us")) {
+        if (text && isLiveUpsert(ev?.type, m) && sender && !m.key.fromMe && m.key.remoteJid.endsWith("@g.us")) {
           bumpStat(m.key.remoteJid, sender, wat().hour());
         }
       } catch { /* caching must never break the socket */ }

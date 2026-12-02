@@ -174,6 +174,38 @@ export function contentTypeOf(message) {
   if (m.conversation || m.extendedTextMessage) return 'text';
   return 'other';
 }
+const mediaClock = (s) => {
+  const n = Math.round(Number(s) || 0);
+  return n > 0 ? ` ${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}` : '';
+};
+const short = (t, n) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, n);
+/**
+ * A short tag for a media / non-text message, so NEXUS's chat memory knows it
+ * exists (who sent a sticker, a photo, a voice note…) without seeing it:
+ * ‹sticker›, ‹photo›, ‹voice note 0:07›, ‹document: notes.pdf›, ‹poll: …›.
+ * null for plain text (and for things that aren't content, like reactions).
+ */
+export function mediaLabel(message) {
+  const vo = isViewOnce(message) ? 'view-once ' : '';
+  let m = unwrapMessage(message);
+  if (!m) return null;
+  if (m.documentWithCaptionMessage?.message) m = m.documentWithCaptionMessage.message;
+  if (m.audioStickerMessage || m.stickerMessage?.audioMessage) return '‹sound sticker›';
+  if (m.stickerMessage) return m.stickerMessage.isAnimated ? '‹animated sticker›' : '‹sticker›';
+  if (m.lottieStickerMessage) return '‹animated sticker›';
+  if (m.imageMessage) return `‹${vo}photo›`;
+  if (m.ptvMessage) return `‹video note${mediaClock(m.ptvMessage.seconds)}›`;
+  if (m.videoMessage) return m.videoMessage.gifPlayback ? '‹GIF›' : `‹${vo}video${mediaClock(m.videoMessage.seconds)}›`;
+  if (m.audioMessage) return `‹${vo}${m.audioMessage.ptt ? 'voice note' : 'audio'}${mediaClock(m.audioMessage.seconds)}›`;
+  if (m.documentMessage) { const f = short(m.documentMessage.fileName || m.documentMessage.title, 60); return f ? `‹document: ${f}›` : '‹document›'; }
+  if (m.locationMessage) { const n = short(m.locationMessage.name || m.locationMessage.address, 60); return n ? `‹location: ${n}›` : '‹location›'; }
+  if (m.liveLocationMessage) return '‹live location›';
+  if (m.contactMessage) { const n = short(m.contactMessage.displayName, 40); return n ? `‹contact: ${n}›` : '‹contact›'; }
+  if (m.contactsArrayMessage) { const k = m.contactsArrayMessage.contacts?.length || 0; return k ? `‹${k} contacts›` : '‹contacts›'; }
+  const poll = m.pollCreationMessage || m.pollCreationMessageV2 || m.pollCreationMessageV3 || m.pollCreationMessageV5;
+  if (poll) { const q = short(poll.name, 80); return q ? `‹poll: ${q}›` : '‹poll›'; }
+  return null;
+}
 export function quotedInfo(msg) {
   const ctx = msg.message?.extendedTextMessage?.contextInfo;
   if (!ctx?.quotedMessage) return null;

@@ -44,14 +44,26 @@ export async function resolveMentions(sock, chatId, text, known = []) {
 // with its REAL sender — groups have many people and NEXUS must keep them apart.
 // LID senders show their RESOLVED phone number (LID digits are not phone numbers
 // and must never be dressed as one). Bounded to stay cheap.
-async function chatContext(sock, chatId, limit = 15, charBudget = 1500) {
+// Media rows are a bare tag (‹sticker›, ‹photo›…). The same tag from the same
+// sender in a row collapses ("‹sticker› ×20"), so a sticker spree or a batch
+// the bot just sent can't push the actual conversation out of view.
+const MEDIA_ONLY = /^‹[^›]+›$/;
+export function collapseMedia(entries) {
+  const out = [];
+  for (const e of entries) {
+    const prev = out[out.length - 1];
+    if (prev && prev.who === e.who && prev.content === e.content && MEDIA_ONLY.test(e.content)) prev.count++;
+    else out.push({ ...e, count: 1 });
+  }
+  return out.map((e) => `${e.who}: ${String(e.content).slice(0, 200)}${e.count > 1 ? ` ×${e.count}` : ''}`);
+}
+
+async function chatContext(sock, chatId, limit = 20, charBudget = 1500) {
   const rows = recentMsgs(chatId, limit).filter(r => r.content);
   if (!rows.length) return '';
   const ownerNums = new Set(ownerNumbers().map(jidNum));
-  const lines = [];
-  let budget = charBudget;
-  for (let i = rows.length - 1; i >= 0; i--) {           // newest-first, keep what fits
-    const r = rows[i];
+  const entries = [];
+  for (const r of rows) {                                  // oldest-first
     const rn = jidNum(r.sender);
     const upn = jidNum(await resolvePhoneJid(sock, r.sender));
     const who = r.from_me
@@ -59,15 +71,20 @@ async function chatContext(sock, chatId, limit = 15, charBudget = 1500) {
       : (ownerNums.has(rn) || ownerNums.has(upn))
         ? `Owner (${r.push_name || 'another device'})`
         : `${r.push_name || 'Unknown'} (${upn})`;
-    const line = `${who}: ${String(r.content).slice(0, 200)}`;
-    if ((budget -= line.length) < 0) break;
-    lines.unshift(line);
+    entries.push({ who, content: r.content });
+  }
+  const all = collapseMedia(entries);
+  const lines = [];
+  let budget = charBudget;
+  for (let i = all.length - 1; i >= 0; i--) {             // newest-first, keep what fits
+    if ((budget -= all[i].length) < 0) break;
+    lines.unshift(all[i]);
   }
   // Outgoing lines are ambiguous by nature: the bot runs on the owner's account,
   // so BOTH the owner typing and a command result/error sent for a member show up
   // as fromMe. Say that plainly so NEXUS credits a failed command to the person
   // who ran it, not automatically to the owner or whoever speaks next.
-  return lines.length ? `[Recent messages in this chat, oldest first — each line names its sender; different lines can be DIFFERENT people. Outgoing lines marked Owner come from the account I run on: they may be the owner himself OR a command result/error the bot sent for a member. A bot result directly follows the command it answered — credit it to that member, not automatically to the Owner or the current speaker:\n${lines.join('\n')}\n]` : '';
+  return lines.length ? `[Recent messages in this chat, oldest first — each line names its sender; different lines can be DIFFERENT people. Outgoing lines marked Owner come from the account I run on: they may be the owner himself OR a command result/error the bot sent for a member. A bot result directly follows the command it answered — credit it to that member, not automatically to the Owner or the current speaker. Media shows as a tag (‹sticker›, ‹photo› + caption, ‹voice note 0:07›, ‹document: name›, ×N = several in a row): you know it was sent and by whom, not what it shows:\n${lines.join('\n')}\n]` : '';
 }
 
 // Which image (if any) should ride along with this turn — his own attachment
