@@ -3,7 +3,7 @@
 // so this runs every time Mellow connects — including after a reconnect, which
 // creates a fresh socket.
 import { setSock, startScheduler } from "./scheduler.js";
-import { getText, contentTypeOf, senderPhoneJid, resolvePhoneJid, wat } from "../lib/helpers.js";
+import { getText, contentTypeOf, senderPhoneJid, resolvePhoneJid, wat, isLiveUpsert } from "../lib/helpers.js";
 import { cacheMsg, bumpStat } from "../db/queries.js";
 import { attachHistorySync } from "./history.js";
 import { syncSavedContacts } from "../lib/contact-sync.js";
@@ -51,7 +51,7 @@ export async function attachRf(sock) {
 
   // Anything arriving (even a message it can't decrypt) proves WhatsApp still
   // delivers to this device; long silence in the daytime triggers a restart.
-  sock.ev.on("messages.upsert", (ev) => { if (ev?.type === "notify" && ev.messages?.length) noteInbound(); });
+  sock.ev.on("messages.upsert", (ev) => { if (ev?.messages?.some((m) => isLiveUpsert(ev.type, m))) noteInbound(); });
 
   // Live message cache → powers NEXUS's "recent messages in this chat" context,
   // .export, and the backfill seed. We store the sender's PHONE jid, not the raw
@@ -70,7 +70,9 @@ export async function attachRf(sock) {
           ? String(process.env.PREFIX).split(",").map(p => p.trim()).filter(Boolean)
           : [".", "!"];
         if (process.env.RF_DIAG === "1" && (prefixes.some(p => text.startsWith(p)) || /^nexus\b/i.test(text.trim()))) {
-          console.log(`[RF-IN] ${ev.type || "-"} chat=${m.key.remoteJid} fromMe=${!!m.key.fromMe} sender=${m.key.participant || m.key.remoteJid} command=${JSON.stringify(text.trim().split(/\s+/)[0].slice(0, 32))}`);
+          const sent = Number(m.messageTimestamp?.low ?? m.messageTimestamp ?? 0);
+          const age = sent ? `${Math.round((Date.now() - (sent > 1e12 ? sent : sent * 1000)) / 1000)}s` : "?";
+          console.log(`[RF-IN] ${ev.type || "-"} age=${age} chat=${m.key.remoteJid} fromMe=${!!m.key.fromMe} sender=${m.key.participant || m.key.remoteJid} command=${JSON.stringify(text.trim().split(/\s+/)[0].slice(0, 32))}`);
         }
         let sender = senderPhoneJid(m, sock);
         if (sender && sender.endsWith("@lid")) sender = await resolvePhoneJid(sock, sender);
@@ -88,7 +90,7 @@ export async function attachRf(sock) {
         });
         // Group activity: count live, non-owner text messages once. Replayed
         // history ("append") is skipped so a reconnect cannot double-count.
-        if (ev?.type === "notify" && sender && !m.key.fromMe && m.key.remoteJid.endsWith("@g.us")) {
+        if (isLiveUpsert(ev?.type, m) && sender && !m.key.fromMe && m.key.remoteJid.endsWith("@g.us")) {
           bumpStat(m.key.remoteJid, sender, wat().hour());
         }
       } catch { /* caching must never break the socket */ }
@@ -100,9 +102,9 @@ export async function attachRf(sock) {
   // that never reaches a command. `append`/history replay is ignored so a
   // reconnect never retroactively deletes old messages.
   sock.ev.on("messages.upsert", async (ev) => {
-    if (ev?.type === "append") return;
     for (const m of ev?.messages || []) {
       try {
+        if (!isLiveUpsert(ev?.type, m)) continue; // replayed history is never punished
         if (!m?.key?.id || !m.key.remoteJid || m.key.remoteJid === "status@broadcast") continue;
         if (m.key.fromMe) continue;
         const body = getText(m.message);
@@ -122,7 +124,7 @@ export async function attachRf(sock) {
     try {
       for (const m of ev?.messages || []) {
         if (m?.message?.protocolMessage?.type !== 0) continue;
-        if (!m.key?.fromMe && ev.type === "notify") continue; // Mellow's antidelete plugin owns this case
+        if (!m.key?.fromMe && isLiveUpsert(ev.type, m)) continue; // Mellow's handler (antidelete plugin) owns live ones
         const { forwardRevocation } = await import("../../plugins/antidelete.js");
         await forwardRevocation(sock, m);
       }
@@ -135,8 +137,8 @@ export async function attachRf(sock) {
   // WhatsApp strips the key from replies / deletes opened media), then the
   // optional .antivo auto-forward to the owner's DM. Replayed history ignored.
   sock.ev.on("messages.upsert", async (ev) => {
-    if (ev?.type !== "notify") return;
     for (const m of ev?.messages || []) {
+      if (!isLiveUpsert(ev?.type, m)) continue;
       let saved = null;
       try { saved = await cacheViewOnceMedia(sock, m); }
       catch (e) { console.error("[RF-VV] view-once save failed:", e.message); }

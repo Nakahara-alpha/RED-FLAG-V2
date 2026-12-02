@@ -69,6 +69,17 @@ export async function resolvePhoneJid(sock, jid) {
   } catch { /* mapping unavailable */ }
   return jid;
 }
+// Live vs history. WhatsApp tags messages "offline" (Baileys: an "append"
+// upsert) while a device is still catching up after a reconnect, so a recent
+// append is as live as a "notify"; old appends are replayed history.
+export function isLiveUpsert(type, m, now = Date.now()) {
+  if (type === 'notify') return true;
+  if (type !== 'append') return false;
+  const raw = Number(m?.messageTimestamp?.low ?? m?.messageTimestamp ?? 0);
+  if (!raw) return false;
+  const age = now - (raw > 1e12 ? raw : raw * 1000);
+  return age >= -30000 && age < 180000;
+}
 // The bot runs on the owner's own account, so fromMe === owner.
 export function isOwnerMsg(msg, sock) {
   if (msg.key.fromMe) return true;

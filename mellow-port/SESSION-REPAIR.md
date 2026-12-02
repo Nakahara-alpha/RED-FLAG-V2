@@ -1,6 +1,23 @@
 # "Online but doesn't see my commands": fixed at the root, repaired automatically
 
-## What was happening
+## The real cause (found 2 Dec from your console)
+Your console showed a burst of messages after each restart, all tagged `append` (the label for old history), and then nothing. Your new commands never arrived.
+
+After every connect, WhatsApp first hands a device what it missed. Once the device has caught up, WhatsApp switches it to live messages.
+- Baileys, the WhatsApp library Mellow uses, asks for one batch of 100 missed items and never asks for the next.
+- With more than 100 waiting, which busy groups reach after any short outage, the bot never caught up. New messages queued behind the backlog, and a restart repeated the same thing.
+- A new session "fixed" it only because a brand-new device has nothing to catch up on.
+
+**Fix** (`rf/services/offline-sync.js`):
+- The bot no longer makes that one-off request. whatsmeow, a widely used Go WhatsApp library, never makes it either, and WhatsApp then sends the whole backlog by itself.
+- If WhatsApp still waits to be asked, the bot keeps asking for the next batch until it's told it's caught up.
+- Messages sent in the last 3 minutes count as live even while they're still tagged `append`, from anyone.
+
+The console now shows the catch-up:
+`[RF-SYNC] WhatsApp is holding 340 missed item(s)…` then `[RF-SYNC] caught up: 340 item(s) in 12s — live messages from now on`.
+With `RF_DIAG=1`, each `[RF-IN]` line also shows the message's age.
+
+## Also fixed earlier: keys emptied by a full disk
 Every day or two the bot stayed online and scheduled posts still went out, but your commands got no answer. Only a new SESSION_ID fixed it.
 
 Sending a message only needs the other person's keys, and the bot can always fetch those again. Reading a message needs the encryption session your phone built with this linked device. Baileys (the WhatsApp library Mellow uses) saves those keys by emptying each key file and then writing it. When the disk was full, or the panel killed the bot mid-write (RAM was at its 1 GB limit), a key file was left empty or half-written.

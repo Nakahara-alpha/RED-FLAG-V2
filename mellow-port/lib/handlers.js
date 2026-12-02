@@ -28,11 +28,13 @@ if (!reactEmoji || !isEmoji(reactEmoji)) {
   reactEmoji = "✅";
 }
 
-// Self-chat commands sent from the owner's phone can arrive as an "append"
-// upsert (the same bucket as history replay) instead of "notify". The stock
-// handler drops every non-notify event, which makes the bot look online while
-// silently ignoring every command typed in its own DM. Accept a recent append
-// only when it is fromMe; old history and replayed messages stay dropped.
+// Live messages can arrive as an "append" upsert (the same bucket as history
+// replay) instead of "notify": self-chat commands from the owner's phone, and
+// EVERY message while WhatsApp still counts the device as catching up on its
+// offline backlog (rf/services/offline-sync.js). The stock handler drops every
+// non-notify event, which makes the bot look online while silently ignoring
+// every command. Accept an append when it is recent (sent in the last few
+// minutes), from anyone; old history and replayed messages stay dropped.
 const processedCommandIds = new Set();
 
 const isRecentAppend = (msg) => {
@@ -40,7 +42,7 @@ const isRecentAppend = (msg) => {
   if (!raw) return false;
   const tsMs = raw > 1e12 ? raw : raw * 1000;
   const age = Date.now() - tsMs;
-  return age >= -30000 && age < 120000;
+  return age >= -30000 && age < 180000;
 };
 
 const handleMessage = async (sock, event) => {
@@ -71,15 +73,10 @@ const handleSingleMessage = async (sock, msg, type) => {
 
   const msgID = msg.key.id;
   const fromMe = msg.key.fromMe;
-  const appendText = getText(content).trim();
-  const appendPrefixes = process.env.PREFIX
-    ? String(process.env.PREFIX).split(",").map((p) => p.trim()).filter(Boolean)
-    : config.prefix;
-  const appendCommand =
-    type === "append" &&
-    fromMe &&
-    isRecentAppend(msg) &&
-    appendPrefixes.some((p) => appendText.startsWith(p));
+  // A recent append is a live message (WhatsApp tags everything "offline"
+  // until the device has caught up): handle it exactly like a notify, from
+  // anyone, commands and the "nexus" wake word alike.
+  const appendCommand = type === "append" && isRecentAppend(msg);
 
   if (type !== "notify" && !appendCommand) return;
 

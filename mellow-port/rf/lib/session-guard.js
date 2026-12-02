@@ -20,11 +20,15 @@
 //      session corrupt it for everyone).
 //   7. Starts the decrypt watchdog (rf/services/decrypt-watch.js) on every
 //      socket, and lets a self re-link (rf/lib/relink.js) swap sessions.
+//   8. Makes every socket finish WhatsApp's offline catch-up
+//      (rf/services/offline-sync.js) — without it a backlog over 100 left the
+//      bot deaf until the session was renewed.
 import fs from "fs";
 import path from "path";
 import zlib from "zlib";
 import crypto from "crypto";
 import { fileURLToPath } from "url";
+import { attachOfflineSync } from "../services/offline-sync.js";
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const rootDir = () => process.env.RF_SESSION_ROOT || DEFAULT_ROOT;
@@ -383,6 +387,9 @@ let pairingRequested = null;
 
 /** Attach to each new socket (called right after Mellow wires creds.update). */
 export function attachSessionGuard(sock, state, { root = rootDir(), exit = (c) => process.exit(c) } = {}) {
+  // Finish WhatsApp's offline catch-up properly (the "online but deaf" fix);
+  // must be wired before the socket connects.
+  try { attachOfflineSync(sock); } catch (e) { warn("offline catch-up fix not attached:", e.message); }
   const pairNumber = String(process.env.PAIRING_NUMBER || "").replace(/\D/g, "");
   const askCode = async () => {
     if (pairingRequested === sock || isLinked(state?.creds) || !pairNumber) return;

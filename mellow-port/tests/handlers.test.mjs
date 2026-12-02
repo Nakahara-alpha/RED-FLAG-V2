@@ -21,7 +21,7 @@ async function harness(options = {}) {
     '../rf/lib/sudo-guard.js': { sudoBlocked: () => false },
     '../config.js': { default: { prefix: ['.'] } },
     './index.js': { reactToMessage: options.react || (async () => {}), clearReact: options.clear || (async () => {}), groupCache: new Map() },
-    './perm.js': { isEnabled: () => false },
+    './perm.js': { isEnabled: () => !!options.public },
     './store.js': { default: { saveMessage: async msg => { saved.push(msg); return options.save?.(msg); } } },
     '../plugins/antidelete.js': { handleMessageRevocation() {} },
     '../plugins/welcome.js': { handleWelcomeEvent() {} },
@@ -82,3 +82,15 @@ test('ignored preflight does not claim a message before it can execute', async (
   await h.run([msg]);
   assert.deepEqual(h.executed, ['retry']);
 });
+
+test('while WhatsApp still tags everything "offline", live messages from anyone (sent in the last few minutes) still run', async () => {
+  const h = await harness({ public: true });
+  const group = { remoteJid: '1203630000@g.us', participant: '181042015117471@lid', fromMe: false };
+  await h.run([
+    message('live-member', '.ping', { key: { id: 'live-member', ...group } }),
+    message('old-member', '.ping', { key: { id: 'old-member', ...group }, messageTimestamp: Math.floor(Date.now() / 1000) - 3600 }),
+  ], 'append');
+  await h.run([message('live-owner', '.ping', { key: { id: 'live-owner', fromMe: true, remoteJid: '1203630000@g.us' } })], 'append');
+  assert.deepEqual(h.executed, ['live-member', 'live-owner']);          // the backlog from an hour ago stays history
+});
+
