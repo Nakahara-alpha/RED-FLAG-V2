@@ -1503,7 +1503,7 @@ let commandArsenalLoading = false;
 const KEY_COMMAND_HINTS = new Map([
   ['vv', 'vv — reply to a view-once (photo/video/voice/TEXT): "vv" re-opens it here, "vv me" sends it to your OWN DM'],
   ['vo', 'vo <text> — send a VIEW-ONCE text here; reply to a text with vo to re-send it view-once; vo to <number> <text> for someone else'],
-  ['antivo', 'antivo on/off — auto-save every view-once (text + media) from this chat into your DM; antivo global on/off for all chats; antivo mode text|all'],
+  ['antivo', 'antivo on/off — auto-save every view-once (text + media) from this chat; antivo global on/off for all chats; antivo mode text|all; "antivo to me" (his DM, default) / "antivo to here" (this chat, e.g. a private group) / "antivo to <number>" chooses where the copies go'],
   ['antidelete', 'antidelete me/on/off/<number> — deleted messages forwarded to your DM'],
   ['lyrics', "lyrics — fetch a song's REAL full lyrics (lyrics <song or artist — song>)"],
   ['play', 'play — a song as AUDIO by name or link (play <name or link>); sends a details card + the audio'],

@@ -38,7 +38,7 @@ const SECTIONS = [
     ['antilink', 'antilink on/off · whitelist add <pat>', 'Delete links, warn → kick repeaters', 'antilink whitelist add youtube.com'],
     ['vv', 'vv [me] (reply to view-once)', 'Re-open a view-once (photo/video/voice/text)', 'reply → vv me'],
     ['vo', 'vo <text> · (reply) · to <number> <text>', 'Send a view-once TEXT', 'vo the wifi password is 1234', ['votext', 'once']],
-    ['antivo', 'antivo on/off · global on/off · mode all/text', 'Auto-save view-once msgs to your DM', 'antivo global on', ['antiviewonce', 'avo']],
+    ['antivo', 'antivo on/off · global on/off · mode all/text · to me|here|<number>', 'Auto-save view-once msgs to your DM, or any chat/number you pick', 'antivo to 2348012345678', ['antiviewonce', 'avo']],
     ['callblock', 'callblock [@user|reply|number] · group · list · off <n> · all on|off · msg <text>', "Auto-end calls from chosen people/groups, or all calls (do-not-disturb)", 'callblock @user', ['blockcall', 'blockcalls', 'anticall', 'nocall']],
   ]],
   ['💾', 'SAVE & CAPTURE', [

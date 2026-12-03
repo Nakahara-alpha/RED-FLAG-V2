@@ -6,6 +6,8 @@
 //   .antivo on|off             auto-save view-once messages from this chat
 //   .antivo global on|off      ...from every chat
 //   .antivo mode all|text      capture text + media (default) or text only
+//   .antivo to me|here|<number>  where the copies go: your DM (default), this
+//                              chat (e.g. a private vault group), or any number
 //   .antivo status
 //
 // Reveal (.vv) of view-once text lives in plugins/vv.js via revealQuotedText().
@@ -120,7 +122,27 @@ async function chatLabel(sock, chatId) {
   try { return (await groupMeta(sock, chatId))?.subject || 'a group'; } catch { return 'a group'; }
 }
 
-/** Passive hook: forward an incoming view-once (text, and media unless mode=text) to the owner's DM. */
+// Where captured view-onces go: 'me' (the owner's DM, default), another
+// number's DM, or a chat such as a private "vault" group. One setting for all
+// chats, like antidelete's destination.
+export function antivoTarget() {
+  const t = getConfig(GLOBAL, 'antivo_to', 'me');
+  return !t || t === 'me' ? null : t;
+}
+/** Send a capture to the chosen place — never back into the chat it came from. */
+async function deliverCapture(sock, sourceChat, content) {
+  const payload = typeof content === 'string' ? { text: content } : content;
+  const to = antivoTarget();
+  if (!to || to === sourceChat) return dmOwner(sock, payload); // reposting it there would show it to everyone
+  try {
+    return await sock.sendMessage(to, payload);
+  } catch (e) {
+    console.error(`[RF-VV] couldn't deliver a view-once to ${to}: ${e.message} — sent to your DM instead`);
+    return dmOwner(sock, payload);
+  }
+}
+
+/** Passive hook: forward an incoming view-once (text, and media unless mode=text) to the chosen place (default: owner's DM). */
 export async function captureViewOnce(sock, m, { prefetched } = {}) {
   const chatId = m?.key?.remoteJid;
   if (!chatId || chatId === 'status@broadcast' || m.key.fromMe || !m.message) return false;
@@ -139,27 +161,27 @@ export async function captureViewOnce(sock, m, { prefetched } = {}) {
   const when = fmtDT(tsSec > 0 ? tsSec * 1000 : Date.now());
 
   if (info.kind === 'text') {
-    await dmOwner(sock, formatRevealedText(info.text, { from, where, when }));
+    await deliverCapture(sock, chatId, formatRevealedText(info.text, { from, where, when }));
     return true;
   }
   const size = Number(info.node?.fileLength?.toString?.() ?? info.node?.fileLength ?? 0);
   if (size > MAX_CAPTURE_BYTES) {
-    await dmOwner(sock, `👁️ View-once ${info.kind} from ${from} in ${where} was too large to save.`);
+    await deliverCapture(sock, chatId, `👁️ View-once ${info.kind} from ${from} in ${where} was too large to save.`);
     return true;
   }
   let buffer = prefetched;
   if (!buffer?.length) try { buffer = await downloadMediaMessage(m, 'buffer', {}); }
   catch (e) {
-    await dmOwner(sock, `👁️ View-once ${info.kind} from ${from} in ${where} couldn't be downloaded (${e.message}).`);
+    await deliverCapture(sock, chatId, `👁️ View-once ${info.kind} from ${from} in ${where} couldn't be downloaded (${e.message}).`);
     return true;
   }
   const header = `👁️ *View-once ${info.kind}*\nFrom: ${from}\nChat: ${where}\nSent: ${when}`;
   const caption = info.text ? `${header}\n\n${info.text}` : header;
   const payload = mediaPayload(info.kind, buffer, info.node, caption);
   if (!payload) return false;
-  await dmOwner(sock, payload);
+  await deliverCapture(sock, chatId, payload);
   // audio/stickers carry no caption — send the details separately.
-  if (info.kind === 'audio' || info.kind === 'sticker') await dmOwner(sock, header);
+  if (info.kind === 'audio' || info.kind === 'sticker') await deliverCapture(sock, chatId, header);
   return true;
 }
 
@@ -319,12 +341,49 @@ export function revealFailureText(reason) {
   return 'Quoted message is not a view-once message.';
 }
 
+async function targetLabel(sock, to, chatId) {
+  if (!to) return 'your DM';
+  if (to === chatId) return 'this chat';
+  if (to.endsWith('@g.us')) {
+    try { return `the group *${(await groupMeta(sock, to))?.subject || 'group'}*`; } catch { return 'a group'; }
+  }
+  return `+${jidNum(to)}'s DM`;
+}
+
+async function setAntivoTarget(sock, msg, raw) {
+  const chatId = msg.key.remoteJid;
+  const p = PREFIX();
+  if (!msg.key.fromMe) return reply(sock, msg, '👁️ Only the bot owner\'s own WhatsApp can choose where saved view-onces go.');
+  const v = raw.toLowerCase();
+  const selfChat = !chatId.endsWith('@g.us') && [sock?.user?.id, sock?.user?.lid].filter(Boolean).some(j => jidNum(j) === jidNum(chatId));
+  let to;
+  if (!raw) {
+    return reply(sock, msg, `👁️ Saved view-onces go to *${await targetLabel(sock, antivoTarget(), chatId)}*.\n` +
+      `• *${p}antivo to me* — your DM\n• *${p}antivo to here* — this chat (use a private group)\n• *${p}antivo to 2348012345678* — any number`);
+  }
+  if (['me', 'dm', 'mine', 'myself', 'reset'].includes(v) || (['here', 'this'].includes(v) && selfChat)) to = 'me';
+  else if (['here', 'this', 'this chat', 'this group'].includes(v)) to = chatId;
+  else if (/@(g\.us|s\.whatsapp\.net|lid)$/.test(v)) to = v;
+  else {
+    const n = raw.replace(/\D/g, '');
+    if (n.length < 7 || n.length > 15) return reply(sock, msg, `👁️ That isn't a number I can use. Try *${p}antivo to me*, *${p}antivo to here* or *${p}antivo to 2348012345678*.`);
+    if (n.startsWith('0')) return reply(sock, msg, '👁️ Use the full international number (country code, no leading 0), e.g. 2348012345678.');
+    to = `${n}@s.whatsapp.net`;
+  }
+  setConfig(GLOBAL, 'antivo_to', to);
+  const where = await targetLabel(sock, to === 'me' ? null : to, chatId);
+  const warn = to !== 'me' && to.endsWith('@g.us') ? '\n_Everyone in that group will see them, so use a private group. A view-once sent IN that group still only goes to your DM._' : '';
+  return reply(sock, msg, `👁️ Saved view-onces now go to *${where}*.${warn}`);
+}
+
 async function handleAntivo(sock, msg, args = []) {
   const chatId = msg.key.remoteJid;
   const p = PREFIX();
   const [a, b] = args.map(x => String(x || '').toLowerCase());
   const yes = v => ['on', 'enable', '1', 'true'].includes(v);
   const no = v => ['off', 'disable', '0', 'false'].includes(v);
+
+  if (['to', 'dest', 'send', 'target', 'where'].includes(a)) return setAntivoTarget(sock, msg, args.slice(1).join(' ').trim());
 
   if (a === 'global' && (yes(b) || no(b))) {
     setConfig(GLOBAL, 'antivo', yes(b) ? '1' : '0');
@@ -336,18 +395,20 @@ async function handleAntivo(sock, msg, args = []) {
   }
   if (yes(a) || no(a)) {
     setConfig(chatId, 'antivo', yes(a) ? '1' : '0');
-    return reply(sock, msg, `👁️ View-once auto-save is *${yes(a) ? 'ON' : 'OFF'}* in this chat. Copies go to your DM only.`);
+    return reply(sock, msg, `👁️ View-once auto-save is *${yes(a) ? 'ON' : 'OFF'}* in this chat.${yes(a) ? ` Copies go to ${await targetLabel(sock, antivoTarget(), chatId)}.` : ''}`);
   }
   const here = isToggled(chatId, 'antivo', false);
   const global = isToggled(GLOBAL, 'antivo', false);
   const mode = getConfig(GLOBAL, 'antivo_mode', 'all');
   return reply(sock, msg,
     `👁️ *View-once auto-save*\n` +
-    `This chat: *${here ? 'ON' : 'OFF'}* · Global: *${global ? 'ON' : 'OFF'}* · Mode: *${mode}*\n\n` +
+    `This chat: *${here ? 'ON' : 'OFF'}* · Global: *${global ? 'ON' : 'OFF'}* · Mode: *${mode}*\n` +
+    `Saved to: *${await targetLabel(sock, antivoTarget(), chatId)}*\n\n` +
     `• *${p}antivo on/off* — this chat\n` +
     `• *${p}antivo global on/off* — every chat\n` +
-    `• *${p}antivo mode all/text* — what to capture\n\n` +
-    `Saved copies go to your own DM, never back into the chat.`);
+    `• *${p}antivo mode all/text* — what to capture\n` +
+    `• *${p}antivo to me / here / <number>* — where copies go\n\n` +
+    `A copy never goes back into the chat it came from.`);
 }
 
 export const commands = [

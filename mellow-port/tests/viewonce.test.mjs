@@ -184,6 +184,47 @@ test('antivo captures media with details, honours text-only mode and global swit
   assert.match(h.sent.at(-1).content.text, /Global: \*ON\* · Mode: \*text\*/);
 });
 
+test('antivo to: copies go to the number or chat you pick, never back into their own chat; only the owner can change it', async () => {
+  const h = await harness();
+  h.config.set('global\u0000antivo', '1');
+  const to = (args, chat = CHAT, fromMe = true) => h.cmd('antivo').execute(h.sock, { key: { remoteJid: chat, fromMe } }, ['to', ...args]);
+  await to(['2348099999999'], CHAT, false);
+  assert.match(h.sent.at(-1).content.text, /Only the bot owner's own WhatsApp/);
+  await to(['08099999999']);
+  assert.match(h.sent.at(-1).content.text, /full international number/);
+  await to(['+234', '809', '999', '9999']);
+  assert.match(h.sent.at(-1).content.text, /now go to \*\+2348099999999's DM\*/);
+
+  let n = h.sent.length;
+  assert.equal(await h.mod.captureViewOnce(h.sock, incoming(voText, { id: 'x1' })), true);
+  assert.equal(h.sent[n].jid, '2348099999999@s.whatsapp.net');
+  assert.match(h.sent[n].content.text, /View-once text\*\nFrom: Tolu/);
+  assert.equal(h.dms.length, 0);
+
+  const VAULT = 'vault@g.us';
+  await to(['here'], VAULT);
+  assert.match(h.sent.at(-1).content.text, /now go to \*this chat\*\.\n_Everyone in that group will see them/);
+  n = h.sent.length;
+  await h.mod.captureViewOnce(h.sock, incoming(voText, { id: 'x2' }));                 // from another group
+  assert.equal(h.sent[n].jid, VAULT);
+  await h.mod.captureViewOnce(h.sock, incoming(voText, { id: 'x3', chat: VAULT }));     // sent IN the vault
+  assert.equal(h.sent.length, n + 1);                                                  // …is never reposted there
+  assert.equal(h.dms.length, 1);                                                       // it goes to the owner's DM
+
+  const send = h.sock.sendMessage;
+  h.sock.sendMessage = async () => { throw new Error('not in that group anymore'); };
+  await h.mod.captureViewOnce(h.sock, incoming(voText, { id: 'x4' }));
+  assert.equal(h.dms.length, 2);                                                       // a failed delivery falls back to the DM
+  h.sock.sendMessage = send;
+
+  await h.cmd('antivo').execute(h.sock, { key: { remoteJid: CHAT, fromMe: true } }, []);
+  assert.match(h.sent.at(-1).content.text, /Saved to: \*the group \*Fixture Group\*\*/);
+  await to(['here'], '2340000000000@s.whatsapp.net');                                  // "here" in your own chat = your DM
+  assert.match(h.sent.at(-1).content.text, /now go to \*your DM\*/);
+  await h.mod.captureViewOnce(h.sock, incoming(voText, { id: 'x5' }));
+  assert.equal(h.dms.length, 3);
+});
+
 test('antivo reports oversized and failed media instead of crashing', async () => {
   const big = await harness();
   big.config.set('global\u0000antivo', '1');
