@@ -114,6 +114,7 @@ export async function relinkByCode({ sock, state, root = rootDir(), reason, manu
       const t = Date.now();
       updateState({ source: "relink", relinkedAt: t, decrypt: { step: 0, at: t, fixedAt: t, fixedBy: "re-link" } }, root);
       log("switched to the new link — restarting into it");
+      globalThis.__rfExitReason = "switching to the new link";
       setTimeout(() => exit(1), 500).unref?.();
       return { ok: true };
     }

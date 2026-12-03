@@ -66,6 +66,7 @@ export async function restartNow(reason, { root = rootDir(), exit = (c) => proce
   }, root);
   try { await (await import("../lib/auth-state.js")).liveAuthStore()?.flush?.(); } catch { /* keys are written as they change anyway */ }
   log(`restarting: ${reason}`);
+  globalThis.__rfExitReason = `automatic restart: ${reason}`;
   setTimeout(() => exit(1), delayMs).unref?.();
   return true;
 }

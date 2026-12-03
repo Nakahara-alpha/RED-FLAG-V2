@@ -168,7 +168,8 @@ async function dailyModule() {
         addNexusTask: (chat, at, instr, by, opts) => { added.push({ chat, at, instr, by, ...opts }); return 12; },
         listNexusTasks: () => tasks, cancelChatCommandTasks: (chat, cmd) => (cancelled.push([chat, cmd]), 1),
       },
-      './productivity.js': { nextOccurrence },
+      // the stub lives outside the module's fake clock, so pin its default "now" too
+      './productivity.js': { nextOccurrence: (schedule, from = NOW) => nextOccurrence(schedule, from) },
       '../services/scheduler.js': { buildDigest: async () => '' },
       '../services/anime.js': { searchAnime: async () => null, airingBetween: async () => [] },
     },

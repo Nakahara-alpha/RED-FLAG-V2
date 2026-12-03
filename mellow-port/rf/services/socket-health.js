@@ -43,6 +43,7 @@ export function startSocketHealth(sock) {
   function recover(reason) {
     if (stopped || !socketIsOpen(sock)) return;
     console.error(`[RF-HEALTH] ${reason}; restarting through PM2 with the saved session`);
+    globalThis.__rfExitReason = `connection check: ${reason}`;
     dispose();
     // A replacement socket cancels this timer via disposePrevious, so an old
     // socket can never terminate an already recovered connection.

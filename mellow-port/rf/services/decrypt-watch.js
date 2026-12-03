@@ -306,6 +306,7 @@ async function restart(v) {
   updateState({ quietBoot: now() }, root()); // no "connected" DM after this restart
   log(`still failing after the key repair (${v.fails} more, ${v.reason}) — restarting with keys reloaded from disk`);
   const exit = opt("exit", (c) => process.exit(c));
+  globalThis.__rfExitReason = "restart to repair message decryption";
   setTimeout(() => exit(1), opt("exitDelayMs", 1500)).unref?.();
   try { W.sock?.end?.(new Error("rf-decrypt-restart")); } catch { /* exiting anyway */ }
   return "restarting";

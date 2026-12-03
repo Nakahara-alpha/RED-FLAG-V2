@@ -14,6 +14,7 @@ import { captureViewOnce, cacheViewOnceMedia } from "../commands/viewonce.js";
 import { handleTttMessage } from "../commands/ttt.js";
 import { handleCalls } from "../commands/callblock.js";
 import { startAutoRestart, noteInbound, checkRelinkRequest } from "./auto-restart.js";
+import { noteCommand, reportPreviousStop } from "./blackbox.js";
 
 export async function attachRf(sock) {
   console.log(`[RF] bot account: ${sock?.user?.id || "?"} (lid: ${sock?.user?.lid || "none"})`);
@@ -26,6 +27,8 @@ export async function attachRf(sock) {
   // long; a RELINK file in the bot folder makes it DM you a link code.
   startAutoRestart();
   void checkRelinkRequest(sock).catch((e) => console.error("[RF-RESTART] relink request failed:", e.message));
+  // If the last run ended badly (killed, out of memory, server stopped), say so once.
+  setTimeout(() => { void reportPreviousStop(sock).catch(() => {}); }, 15000).unref?.();
 
   // Rebrand safety net: stock plugins and future upstream additions may still
   // contain the old product name. Scrub every outgoing text/caption while
@@ -72,6 +75,9 @@ export async function attachRf(sock) {
         const prefixes = process.env.PREFIX
           ? String(process.env.PREFIX).split(",").map(p => p.trim()).filter(Boolean)
           : [".", "!"];
+        if (text && isLiveUpsert(ev?.type, m) && (prefixes.some(p => text.startsWith(p)) || /^nexus\b/i.test(text.trim()))) {
+          noteCommand(text.trim().split(/\s+/)[0]); // name only, for the flight recorder
+        }
         if (process.env.RF_DIAG === "1" && text && (prefixes.some(p => text.startsWith(p)) || /^nexus\b/i.test(text.trim()))) {
           const sent = Number(m.messageTimestamp?.low ?? m.messageTimestamp ?? 0);
           const age = sent ? `${Math.round((Date.now() - (sent > 1e12 ? sent : sent * 1000)) / 1000)}s` : "?";

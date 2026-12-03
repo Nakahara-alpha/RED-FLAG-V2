@@ -29,6 +29,7 @@ import zlib from "zlib";
 import crypto from "crypto";
 import { fileURLToPath } from "url";
 import { attachOfflineSync } from "../services/offline-sync.js";
+import { startBlackbox } from "../services/blackbox.js";
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const rootDir = () => process.env.RF_SESSION_ROOT || DEFAULT_ROOT;
@@ -377,6 +378,7 @@ export async function pairingSocketOptions({ fetchVersion } = {}) {
 export function waitAndExit(result, { exit = (c) => process.exit(c) } = {}) {
   const ms = result?.retryMs || 60000;
   warn(`${result?.reason || "session not ready"} — retrying in ${Math.round(ms / 1000)}s`);
+  globalThis.__rfExitReason = `session not ready: ${result?.reason || "unknown"}`;
   return new Promise(() => { setTimeout(() => exit(1), ms); });
 }
 
@@ -390,6 +392,9 @@ export function attachSessionGuard(sock, state, { root = rootDir(), exit = (c) =
   // Finish WhatsApp's offline catch-up properly (the "online but deaf" fix);
   // must be wired before the socket connects.
   try { attachOfflineSync(sock); } catch (e) { warn("offline catch-up fix not attached:", e.message); }
+  // Flight recorder: minute-by-minute memory + what's running, so a stopped
+  // server leaves evidence (rf/services/blackbox.js). Starts once per process.
+  try { startBlackbox(); } catch (e) { warn("flight recorder not started:", e.message); }
   const pairNumber = String(process.env.PAIRING_NUMBER || "").replace(/\D/g, "");
   const askCode = async () => {
     if (pairingRequested === sock || isLinked(state?.creds) || !pairNumber) return;
@@ -437,6 +442,7 @@ export function attachSessionGuard(sock, state, { root = rootDir(), exit = (c) =
         try { markDead(creds, root); moveAside(sessionDir(root), "logged-out", root); } catch (e) { warn("couldn't retire session:", e.message); }
         warn("WhatsApp logged this bot out. The session was retired; restarting to re-link (needs a new SESSION_ID or PAIRING_NUMBER).");
       }
+      globalThis.__rfExitReason = "WhatsApp logged this device out";
       setTimeout(() => exit(1), 1500);
     } else if (status === 440) {
       const now = Date.now();
@@ -446,6 +452,7 @@ export function attachSessionGuard(sock, state, { root = rootDir(), exit = (c) =
         // PM2 restarts on any exit code, so record a pause the next boot honours.
         updateState({ pausedUntil: Date.now() + REPLACED_PAUSE_MS, pauseReason: "connection replaced by another copy" }, root);
         warn("this session keeps getting replaced: another bot is running with the SAME session. Standing down for 15 minutes so the two don't corrupt it — stop the other copy.");
+        globalThis.__rfExitReason = "another copy of the bot kept taking over the session";
         setTimeout(() => exit(1), 500);
       }
     }

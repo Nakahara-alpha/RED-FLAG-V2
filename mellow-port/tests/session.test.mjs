@@ -8,6 +8,10 @@ import { EventEmitter } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { loadModule } from './support.mjs';
 
+// The flight recorder (started by the session guard) writes to a temp file in tests.
+process.env.RF_BLACKBOX_FILE = path.join(os.tmpdir(), `rf-blackbox-${process.pid}.log`);
+
+
 const G = await import(new URL('../rf/lib/session-guard.js', import.meta.url));
 
 const quiet = () => { const l = console.log, e = console.error; console.log = () => {}; console.error = () => {}; return () => { console.log = l; console.error = e; }; };

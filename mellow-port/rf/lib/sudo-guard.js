@@ -27,6 +27,8 @@ export const SUDO_BLOCKED = new Set([
   'task', 'tasks', 'cron',
   // disk cleanup
   'clean', 'cleanup', 'storage',
+  // server health / crash history
+  'health', 'crashes',
   // the owner's own phone calls
   'callblock', 'blockcall', 'blockcalls', 'anticall', 'nocall',
   // AI setup / status. Sudo helpers can still talk to NEXUS normally, but the

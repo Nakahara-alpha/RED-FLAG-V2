@@ -5,6 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 
+// The flight recorder (started by the session guard) writes to a temp file in tests.
+process.env.RF_BLACKBOX_FILE = path.join(os.tmpdir(), `rf-blackbox-${process.pid}.log`);
+
+
 const D = await import(new URL('../rf/services/decrypt-watch.js', import.meta.url));
 const R = await import(new URL('../rf/lib/relink.js', import.meta.url));
 const G = await import(new URL('../rf/lib/session-guard.js', import.meta.url));
