@@ -21,7 +21,8 @@ async function harness(over = {}) {
         ensureAudioStickerProto() { calls.push('ensure'); },
         buildAudioSticker: (_p, sticker, audio) => ({ audioStickerMessage: { sticker, audio } }),
         runFfmpeg: async (buf, args) => { calls.push(['ffmpeg', args.slice(0, 2).join(' ')]); return Buffer.from(`trim:${buf}`); },
-        toVoiceOpus: async (buf) => Buffer.from(`opus:${buf}`),
+        toVoiceOpus: async (buf) => { if (over.opusError) throw new Error(over.opusError); return Buffer.from(`opus:${buf}`); },
+        isNoStream: (e) => /does not contain any stream|matches no streams/i.test(String(e?.message || e)),
         videoToAnimatedWebp: async (buf, opts = {}) => { calls.push(['webp', JSON.parse(JSON.stringify(opts))]); return Buffer.from(`webp:${buf}`); },
         imageToCroppedWebp: async (buf, crop, ext) => Buffer.from(`crop${JSON.stringify(crop)}.${ext}:${buf}`),
         hasAudioStream: async () => over.audible ?? true,
@@ -247,3 +248,12 @@ test('round video notes (ptv) work like videos', async () => {
   await h.run({ ptvMessage: { tag: 'round', mimetype: 'video/mp4' } }, ['crop']);
   assert.equal(h.relays[0].content.audioStickerMessage.sticker.up, 'webp:video:round+exif');
 });
+
+test('an audio with no sound in it gets a plain answer, not ffmpeg\'s "Invalid argument"', async () => {
+  const h = await harness({ opusError: 'ffmpeg failed: Output file does not contain any stream' });
+  await h.run({ audioMessage: { tag: 'vn', mimetype: 'audio/ogg; codecs=opus', ptt: true } }, []);
+  assert.equal(h.replies.at(-1), "🔊 Couldn't make the sound sticker: there's no sound in it");
+  await h.run({ audioMessage: { tag: 'vn', mimetype: 'audio/ogg; codecs=opus', ptt: true } }, ['1:05']);
+  assert.equal(h.replies.at(-1), "🔊 Couldn't make the sound sticker: there's no sound at 1:05 in it (is it shorter than that?)");
+});
+

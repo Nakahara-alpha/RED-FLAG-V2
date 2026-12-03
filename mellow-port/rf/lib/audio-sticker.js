@@ -124,9 +124,22 @@ export function buildAudioSticker(proto, stickerMessage, audioMessage) {
 }
 
 // ── ffmpeg ───────────────────────────────────────────────────────────────────
+// ffmpeg ≥ 6 ends every failure with the same "Error opening output files:
+// Invalid argument"; the real reason is an earlier line. Pick that one.
+const GENERIC_FFMPEG = /^(Error opening output files?\b|Error opening output file\b|Conversion failed!|Exiting normally)/i;
+export function ffmpegReason(stderr, code) {
+  const lines = String(stderr || '').split('\n').map(l => l.trim()).filter(Boolean);
+  const line = (lines.find(l => !GENERIC_FFMPEG.test(l)) || lines[lines.length - 1] || `exit code ${code}`).replace(/^\[[^\]]+\]\s*/, '');
+  return line;
+}
+/** "no sound/picture in it" errors, from any ffmpeg version. */
+export const isNoStream = (e) => /does not contain any stream|matches no streams/i.test(String(e?.message || e));
+
 export async function runFfmpeg(input, args, inExt, outExt, { spawnFn = spawn, timeoutMs = 120000 } = {}) {
   const base = path.join(os.tmpdir(), `rf-ast-${Date.now()}-${randomBytes(4).toString('hex')}`);
-  const src = `${base}.${inExt}`, out = `${base}.${outExt}`;
+  // Never the same name in and out: a voice note (.ogg → .ogg) used to make
+  // ffmpeg refuse to overwrite its own input ("Invalid argument").
+  const src = `${base}-in.${inExt}`, out = `${base}-out.${outExt}`;
   await fs.promises.writeFile(src, input);
   try {
     await new Promise((resolve, reject) => {
@@ -135,7 +148,12 @@ export async function runFfmpeg(input, args, inExt, outExt, { spawnFn = spawn, t
       const timer = setTimeout(() => { try { ff.kill('SIGKILL'); } catch {} reject(new Error('ffmpeg timed out')); }, timeoutMs);
       ff.stderr?.on('data', d => { err += d; });
       ff.on('error', e => { clearTimeout(timer); reject(e.code === 'ENOENT' ? new Error('ffmpeg is not installed on the server') : e); });
-      ff.on('close', code => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error(`ffmpeg failed: ${String(err).trim().split('\n').pop() || code}`)); });
+      ff.on('close', code => {
+        clearTimeout(timer);
+        if (code === 0) return resolve();
+        console.error(`[RF-AST] ffmpeg exited ${code}: ${String(err).trim().split('\n').slice(-6).join(' | ')}`);
+        reject(new Error(`ffmpeg failed: ${ffmpegReason(err, code)}`));
+      });
     });
     return await fs.promises.readFile(out);
   } finally {

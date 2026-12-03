@@ -20,7 +20,7 @@ import { downloadContentFromMessage, prepareWAMessageMedia, proto } from '@whisk
 import { reply, PREFIX, unwrapMessage } from '../lib/helpers.js';
 import {
   ensureAudioStickerProto, buildAudioSticker, runFfmpeg, toVoiceOpus, videoToAnimatedWebp, imageToCroppedWebp,
-  hasAudioStream, stickerExif, addWebpExif, soundStickerOf, STICKER_SECONDS,
+  hasAudioStream, stickerExif, addWebpExif, soundStickerOf, STICKER_SECONDS, isNoStream,
 } from '../lib/audio-sticker.js';
 import { makeNoCropSticker } from './sticker.js';
 
@@ -123,10 +123,15 @@ const extOf = (mime, fallback) => ({ 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'a
 
 /** Cut + convert to an opus voice note of `seconds`, optionally starting at `start`. */
 async function opusFrom(buffer, ext, start, seconds, deps) {
-  if (!start) return deps.toVoiceOpus(buffer, ext, seconds);
-  // Seek by trimming first so the opus helper stays a single, simple pass.
-  const trimmed = await deps.runFfmpeg(buffer, ['-ss', String(start), '-t', String(seconds), '-vn', '-c:a', 'aac', '-f', 'mp4'], ext, 'm4a');
-  return deps.toVoiceOpus(trimmed, 'm4a', seconds);
+  try {
+    if (!start) return await deps.toVoiceOpus(buffer, ext, seconds);
+    // Seek by trimming first so the opus helper stays a single, simple pass.
+    const trimmed = await deps.runFfmpeg(buffer, ['-ss', String(start), '-t', String(seconds), '-vn', '-c:a', 'aac', '-f', 'mp4'], ext, 'm4a');
+    return await deps.toVoiceOpus(trimmed, 'm4a', seconds);
+  } catch (e) {
+    if (isNoStream(e)) throw new Error(start ? `there's no sound at ${fmtTime(start)} in it (is it shorter than that?)` : "there's no sound in it");
+    throw e;
+  }
 }
 const imageExt = (mime) => ({ 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' })[String(mime || '').split(';')[0]] || 'jpg';
 
@@ -248,7 +253,7 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
       if (!useSaved) {
         const audible = video.gifPlayback ? false : await deps.hasAudioStream(buf, ext);
         if (audible !== false) {
-          try { opus = await opusFrom(buf, ext, soundStart, seconds, deps); } catch (e) { if (audible === true) throw e; }
+          try { opus = await opusFrom(buf, ext, soundStart, seconds, deps); } catch (e) { if (audible === true && !/no sound/.test(e.message)) throw e; }
         }
       }
       if (!opus?.length) opus = savedAudio?.opus;

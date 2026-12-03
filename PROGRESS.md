@@ -1321,3 +1321,7 @@ Deploy instructions: mellow-port/LAUNCHER-RECOVERY.md. NOT DEPLOYED: replace
 
 ## 2026-12-03 — .antivo destination
 - `.antivo to me|here|<number>` (owner's own WhatsApp only; sudo refused): one global destination (`antivo_to` config) like antidelete's — the owner's DM (default), any number's DM, or a chat such as a private vault group. A capture is never sent back into the chat it came from (goes to the owner's DM instead), and a failed delivery falls back to the DM. Status shows "Saved to"; menu, plugin usage and NEXUS hint updated. Tests 184/184.
+
+## 2026-12-03 — .asticker on a voice note: "ffmpeg failed: Error opening output files: Invalid argument"
+- Cause (reproduced with real ffmpeg 6.1): `runFfmpeg` named input and output `<base>.<ext>`; a voice note is .ogg in → .ogg out, so both were the SAME file and ffmpeg refused ("Output … same as Input #0 - exiting" → EINVAL). Also hit .webp images (crop → .webp) and .m4a songs with a start time. Songs/videos worked, which is why it went unnoticed.
+- Fix: `<base>-in.<ext>` / `<base>-out.<ext>`. `ffmpegReason()` reports ffmpeg's real reason instead of the generic "Error opening output files" line (full tail logged as [RF-AST]); no-audio input → "there's no sound in it" (or "no sound at 1:05 … shorter than that?"). New `tests/ffmpeg-real.test.mjs` runs the helpers against real ffmpeg (skipped if absent). Tests 187/187.
