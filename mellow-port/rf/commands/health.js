@@ -3,7 +3,7 @@
 // last few stops the flight recorder (rf/services/blackbox.js) worked out.
 import { reply, fmtDT } from '../lib/helpers.js';
 
-const VERDICT = { memory: 'ran out of memory', outside: 'stopped from outside (panel / schedule / host)', stopped: 'server stopped after a restart' };
+const VERDICT = { memory: 'ran out of memory', outside: 'stopped from outside (panel / schedule / host)', stopped: 'server stopped after a restart', unclear: 'a memory spike or an outside stop' };
 
 export function healthText(h, fmt = fmtDT) {
   const lines = ['🩺 *Health*', `Up ${h.uptime}`];
@@ -13,11 +13,12 @@ export function healthText(h, fmt = fmtDT) {
   } else {
     lines.push(`Memory: bot ${h.rss} MB (the server's total isn't readable here)`);
   }
+  if (h.spike) lines.push(`Highest this run: ${h.spike}`);
   if (h.cg?.oom) lines.push(`⚠️ The system has killed ${h.cg.oom} process${h.cg.oom === 1 ? '' : 'es'} for using too much memory`);
   lines.push(h.jobs.length ? `Running now: ${h.jobs.join(', ')}` : 'Running now: nothing heavy');
   if (h.outages.length) {
     lines.push('', '*Last stops*');
-    h.outages.forEach((o, i) => lines.push(`${i === h.outages.length - 1 ? '┗' : '┣'} ${fmt(o.from)} — down ${o.gap} — ${VERDICT[o.verdict] || o.verdict}`));
+    h.outages.forEach((o, i) => lines.push(`${i === h.outages.length - 1 ? '┗' : '┣'} ${fmt(o.from)} — down ${o.gap} — ${VERDICT[o.verdict] || o.verdict}${o.spike ? ` (spiked to ${o.spike})` : ''}`));
   } else {
     lines.push('', '_No stops recorded since the flight recorder started._');
   }

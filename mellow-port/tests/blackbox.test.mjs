@@ -39,6 +39,23 @@ test('ended with normal memory and nothing running → stopped from outside (pan
   assert.match(r.why, /memory was fine right before \(410 MB of 1024 MB\)\. So it was stopped from outside: the panel \(you or a schedule\) or the host/);
 });
 
+test('normal at the last reading but it had spiked near the limit → says when, during what, and how to tell a crash from a stop', () => {
+  const b = (t, used, peak, extra = {}) => ({ t, k: 'beat', rss: 300, heap: 150, cg: { used, limit: 1178, anon: null, peak, oom: null }, ...extra });
+  const log = [{ t: T0, k: 'boot' },
+    b(T0 + MIN, 500, 520),
+    b(T0 + 2 * MIN, 610, 640, { jobs: ['yt-dlp'], cmd: 'ytv' }),
+    b(T0 + 3 * MIN, 700, 1076, { jobs: ['ffmpeg'], cmd: 'ytv' }),  // the spike happened in here (14:02 WAT)
+    b(T0 + 40 * MIN, 637, 1076)];
+  const r = X.analyzePrevious(log, T0 + 77 * MIN);
+  assert.equal(r.verdict, 'unclear');
+  assert.match(r.why, /Memory was fine at the last reading \(637 MB of 1178 MB\), but it had spiked to 1076 MB \(91%\) around 14:03 while yt-dlp, ffmpeg running, last command \.ytv\. If the panel's Activity tab shows no Stop around 14:40, it most likely crashed on a spike like that/);
+  assert.deepEqual({ mb: r.spike.mb, pct: r.spike.pct }, { mb: 1076, pct: 91 });
+  const h = X.healthReport({ records: [...log.slice(0, 4), { t: T0 + 77 * MIN, k: 'outage', from: r.from, gap: r.gap, verdict: r.verdict, spike: r.spike }, { t: T0 + 77 * MIN, k: 'boot' }, b(T0 + 78 * MIN, 454, 457)],
+    cg: null, jobs: [], mem: { rss: 319 * MB, heapUsed: 100 * MB }, uptimeMs: 2 * MIN });
+  assert.equal(h.outages[0].spike, '1076 MB (91%) around 14:03 while yt-dlp, ffmpeg running, last command .ytv');
+  assert.equal(h.spike, '457 MB (39%) around 15:18');                        // this run so far
+});
+
 test('a normal restart says nothing; a restart that never came back says the server was stopped', () => {
   const restarted = [{ t: T0, k: 'boot' }, beat(T0 + MIN, 400), { t: T0 + 2 * MIN, k: 'exit', code: 1, reason: 'automatic restart: scheduled (every 12 h)' }];
   assert.equal(X.analyzePrevious(restarted, T0 + 2 * MIN + 20000), null);

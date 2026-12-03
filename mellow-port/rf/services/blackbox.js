@@ -126,15 +126,42 @@ const dur = (ms) => {
   return h < 48 ? `${h}h${r ? ` ${r}m` : ""}` : `${Math.round(h / 24)} days`;
 };
 const pct = (used, limit) => (used && limit ? Math.round((used / limit) * 100) : null);
+const hhmm = (t) => {
+  const off = Number.isFinite(Number(process.env.TZ_OFFSET_MIN)) && process.env.TZ_OFFSET_MIN !== "" ? Number(process.env.TZ_OFFSET_MIN) : 60;
+  return new Date(t + off * MIN).toISOString().slice(11, 16);
+};
+const runOf = (records) => {
+  let lastBoot = -1;
+  records.forEach((r, i) => { if (r.k === "boot") lastBoot = i; });
+  return records.slice(lastBoot + 1);
+};
+
+/**
+ * When memory hit its highest in a run, and what was going on. The kernel's
+ * peak is a running maximum, so the first reading that shows the final peak
+ * brackets the spike (it happened since the reading before).
+ */
+export function findSpike(beats) {
+  const last = beats[beats.length - 1];
+  const peak = last?.cg?.peak, limit = last?.cg?.limit;
+  if (!peak || !limit) return null;
+  const i = beats.findIndex((b) => b.cg?.peak === peak);
+  if (i < 0) return null;
+  const b = beats[i], prev = beats[i - 1];
+  const jobs = [...new Set([...(prev?.jobs || []), ...(b.jobs || [])])];
+  return { mb: peak, limit, pct: Math.round((peak / limit) * 100), at: b.t, jobs, cmd: b.cmd || prev?.cmd || null };
+}
+const spikeText = (sp) => {
+  const doing = [sp.jobs.length ? `${sp.jobs.join(", ")} running` : null, sp.cmd ? `last command .${sp.cmd}` : null].filter(Boolean).join(", ");
+  return `${sp.mb} MB (${sp.pct}%) around ${hhmm(sp.at)}${doing ? ` while ${doing}` : ""}`;
+};
 
 /**
  * What happened to the previous run. records = the log before this boot.
  * Returns null on a first run or a quick restart that needs no report.
  */
 export function analyzePrevious(records, now = Date.now()) {
-  let lastBoot = -1;
-  records.forEach((r, i) => { if (r.k === "boot") lastBoot = i; });
-  const run = records.slice(lastBoot + 1);
+  const run = runOf(records);
   const last = run[run.length - 1];
   if (!last) return null;
   const gap = now - last.t;
@@ -144,7 +171,7 @@ export function analyzePrevious(records, now = Date.now()) {
   const cg = lastBeat?.cg || {};
   const usedPct = pct(cg.used, cg.limit);
   const anonPct = pct(cg.anon, cg.limit);
-  const peakPct = pct(cg.peak, cg.limit);
+  const spike = findSpike(beats);
   const startOom = beats.find((b) => b.cg?.oom !== undefined && b.cg?.oom !== null)?.cg.oom ?? null;
   const oomDuringRun = cg.oom !== undefined && cg.oom !== null && startOom !== null ? cg.oom - startOom : 0;
   const memHigh = (usedPct !== null && usedPct >= HIGH * 100) || (anonPct !== null && anonPct >= 85) || oomDuringRun > 0;
@@ -164,13 +191,20 @@ export function analyzePrevious(records, now = Date.now()) {
     why = memHigh
       ? `It didn't shut down normally, and memory was almost full right before (${mem}${doing ? `, ${doing}` : ""})${killed}. So it most likely ran out of memory and was killed.`
       : `It didn't shut down normally, in the middle of a heavy job (${doing}; memory ${mem} seconds before). Downloads and video conversions can push memory past the limit within seconds, so it most likely ran out of memory.`;
+  } else if (spike && spike.pct >= 85) {
+    if (gap < OUTAGE_MS) return null;
+    // Normal at the last reading, but it had already come close to the limit:
+    // another sudden spike between readings, or an outside stop.
+    verdict = "unclear";
+    const mem = `${cg.used} MB of ${cg.limit} MB`;
+    why = `It didn't shut down normally. Memory was fine at the last reading (${mem}), but it had spiked to ${spikeText(spike)}. If the panel's Activity tab shows no Stop around ${hhmm(last.t)}, it most likely crashed on a spike like that; if it does, the panel, a schedule or the host stopped it.`;
   } else {
     if (gap < OUTAGE_MS) return null; // crashed and PM2 brought it straight back: nothing to explain
     verdict = "outside";
     const mem = cg.limit ? `${cg.used} MB of ${cg.limit} MB` : cg.used ? `${cg.used} MB` : "unknown";
-    why = `It didn't shut down normally, but memory was fine right before (${mem}${peakPct !== null && peakPct >= 90 ? `, though it had peaked at ${cg.peak} MB earlier` : ""}). So it was stopped from outside: the panel (you or a schedule) or the host. The panel's Activity tab shows a Stop entry if a person or schedule did it.`;
+    why = `It didn't shut down normally, but memory was fine right before (${mem}). So it was stopped from outside: the panel (you or a schedule) or the host. The panel's Activity tab shows a Stop entry if a person or schedule did it.`;
   }
-  return { verdict, why, from: last.t, gap, last, lastBeat: lastBeat || null };
+  return { verdict, why, from: last.t, gap, last, lastBeat: lastBeat || null, spike };
 }
 
 // ── lifecycle ────────────────────────────────────────────────────────────────
@@ -181,14 +215,15 @@ export function startBlackbox({ now = Date.now(), intervalMs = MIN } = {}) {
   const records = readLog();
   B.previous = analyzePrevious(records, now);
   if (B.previous) {
-    append({ t: now, k: "outage", from: B.previous.from, gap: B.previous.gap, verdict: B.previous.verdict, why: B.previous.why });
+    append({ t: now, k: "outage", from: B.previous.from, gap: B.previous.gap, verdict: B.previous.verdict, why: B.previous.why, spike: B.previous.spike || null });
     console.error(`[RF-BLACKBOX] was down ${dur(B.previous.gap)}: ${B.previous.why}`);
   }
   append({ t: now, k: "boot", pid: process.pid });
   const tick = () => {
     const rec = beat();
     append(rec);
-    const busy = rec.jobs?.length || (rec.cg?.limit && rec.cg.used / rec.cg.limit >= 0.7);
+    // Read faster while heavy jobs run, memory is high, or this run has already spiked near the limit.
+    const busy = rec.jobs?.length || (rec.cg?.limit && (rec.cg.used / rec.cg.limit >= 0.7 || (rec.cg.peak || 0) / rec.cg.limit >= 0.85));
     B.timer = setTimeout(tick, busy ? Math.min(FAST_MS, intervalMs) : intervalMs);
     B.timer.unref?.();
   };
@@ -226,10 +261,12 @@ export async function reportPreviousStop(sock, { dm, fmt } = {}) {
 /** For .health: current readings and the last stops. */
 export function healthReport({ now = Date.now(), records = readLog(), cg = readCgroupMemory(), jobs = heavyJobs(), mem = process.memoryUsage(), uptimeMs = process.uptime() * 1000 } = {}) {
   const outages = records.filter((r) => r.k === "outage").slice(-5).reverse();
+  const sp = findSpike(runOf(records).filter((r) => r.k === "beat"));
   return {
     uptime: dur(uptimeMs), rss: toMb(mem.rss), heap: toMb(mem.heapUsed),
     cg: cg ? { used: toMb(cg.used), limit: toMb(cg.limit), peak: toMb(cg.peak), oom: cg.oomKills } : null,
-    jobs, outages: outages.map((o) => ({ from: o.from, gap: dur(o.gap), verdict: o.verdict })),
+    jobs, outages: outages.map((o) => ({ from: o.from, gap: dur(o.gap), verdict: o.verdict, spike: o.spike ? spikeText(o.spike) : null })),
+    spike: sp ? spikeText(sp) : null,
   };
 }
 
