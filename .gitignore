@@ -8,3 +8,7 @@ data/pins/
 data/backups/
 config.env
 *.log
+
+# SQLite scratch files from local runs
+*.db-shm
+*.db-wal
