@@ -11,6 +11,7 @@ import fs from "fs";
 
 import { songCaption, pickVideo, parseSong } from "../rf/lib/media-card.js";
 import { raiseHeaderLimit, searchYouTube, shortError } from "../rf/lib/yt-find.js";
+import { toWhatsAppAudio } from "../rf/lib/wa-audio.js";
 
 // YouTube's response headers outgrew Node's 16 KB default ("Header overflow").
 raiseHeaderLimit();
@@ -24,6 +25,8 @@ const defaultDeps = {
   writeTags: async (tags, file) => (await import("node-id3")).default.write(tags, file),
   readFile: (f) => fs.readFileSync(f),
   removeFile: (f) => { try { fs.unlinkSync(f); } catch {} },
+  // ytAudio hands back an MP3; re-encode to AAC so every phone can play it.
+  toWaAudio: (buffer, file) => toWhatsAppAudio(buffer, file),
 };
 
 export async function handlePlay(sock, msg, args = [], mellow = {}, injected = {}) {
@@ -57,7 +60,8 @@ export async function handlePlay(sock, msg, args = [], mellow = {}, injected = {
     } catch { /* tags are a nicety; never block the song */ }
     const buffer = deps.readFile(file);
     if (!buffer?.length) return sock.sendMessage(chatID, { text: "🎵 The download came back empty. Try again." }, { quoted: msg });
-    await sock.sendMessage(chatID, { audio: buffer, mimetype: "audio/mp4" }, { quoted: msg });
+    const playable = await deps.toWaAudio(buffer, file);
+    await sock.sendMessage(chatID, { audio: playable.buffer, mimetype: playable.mimetype }, { quoted: msg });
   } catch (e) {
     console.error("[RF] play failed:", e?.message || e);
     await sock.sendMessage(chatID, { text: `🎵 Couldn't get that song: ${shortError(e)}` }, { quoted: msg });

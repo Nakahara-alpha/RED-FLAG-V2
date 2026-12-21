@@ -8,7 +8,11 @@ const VIDEO = { title: 'Burna Boy - Last Last', author: { name: 'Burna Boy' }, t
 
 async function harness(over = {}) {
   const mod = await loadModule('plugins/rf-play.js', {
-    stubs: { fs: { default: {} }, '../rf/lib/yt-find.js': { raiseHeaderLimit() {}, searchYouTube: async () => ({ videos: [] }), shortError: YT.shortError } },
+    stubs: {
+      fs: { default: {} },
+      '../rf/lib/yt-find.js': { raiseHeaderLimit() {}, searchYouTube: async () => ({ videos: [] }), shortError: YT.shortError },
+      '../rf/lib/wa-audio.js': { toWhatsAppAudio: async (buf, file) => ({ buffer: Buffer.from(`aac<${buf}:${file}>`), mimetype: 'audio/mp4', converted: true }) },
+    },
     globals: { setTimeout: () => ({ unref() {} }), process: { env: {} }, console: { log() {}, warn() {}, error() {} } },
   });
   const sent = [], removed = [], tagged = [];
@@ -35,7 +39,8 @@ test('details go out as a normal cover-art photo with caption (no externalAdRepl
   assert.equal(card.content.contextInfo, undefined);
   assert.equal(card.content.caption, '🎧 *Downloading…*\n\n┏ *Last Last*\n┣ 🎤 Burna Boy\n┗ ⏱️ 2:52\n\n*© 𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2*');
   assert.doesNotMatch(card.content.caption, /youtube|views|ago/); // no link, views or upload age
-  assert.equal(audio.content.audio.toString(), 'mp3');
+  // The MP3 from yt-dlp is re-encoded to AAC before sending, and labelled to match.
+  assert.equal(audio.content.audio.toString(), 'aac<mp3:/tmp/song.mp3>');
   assert.equal(audio.content.mimetype, 'audio/mp4');
   assert.equal(h.tagged[0].artist, 'Burna Boy');
   assert.equal(h.tagged[0].title, 'Last Last');
@@ -47,7 +52,7 @@ test('no cover art → plain text details; tag failure never blocks the song', a
   const h = await harness({ fetchBuffer: async () => { throw new Error('404'); }, writeTags: async () => { throw new Error('id3'); } });
   await h.run(['x']);
   assert.match(h.sent[0].content.text, /Last Last/);
-  assert.equal(h.sent[1].content.audio.toString(), 'mp3');
+  assert.equal(h.sent[1].content.audio.toString(), 'aac<mp3:/tmp/song.mp3>');
 });
 
 test('song cards credit the artist only when sure; otherwise the channel', async () => {
