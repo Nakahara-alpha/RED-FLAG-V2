@@ -20,10 +20,10 @@ ask() { local v; read -r -p "$1" v < /dev/tty || true; printf '%s' "$v"; }
 
 say "RED FLAG installer"
 
-if missing git || missing ffmpeg || missing unzip || missing curl; then
-  say "Installing git, ffmpeg, unzip…"
+if missing git || missing ffmpeg || missing unzip || missing curl || missing nano; then
+  say "Installing git, ffmpeg, unzip, nano…"
   $SUDO apt-get update -qq
-  $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git ffmpeg unzip curl ca-certificates >/dev/null
+  $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git ffmpeg unzip curl nano ca-certificates >/dev/null
 fi
 
 NODE_MAJOR="$(node -v 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/' || true)"
