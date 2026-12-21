@@ -15,6 +15,7 @@ import { handleTttMessage } from "../commands/ttt.js";
 import { handleCalls } from "../commands/callblock.js";
 import { startAutoRestart, noteInbound, checkRelinkRequest } from "./auto-restart.js";
 import { noteCommand, reportPreviousStop } from "./blackbox.js";
+import { startBridge } from "./supabase-bridge.js";
 
 export async function attachRf(sock) {
   console.log(`[RF] bot account: ${sock?.user?.id || "?"} (lid: ${sock?.user?.lid || "none"})`);
@@ -23,6 +24,9 @@ export async function attachRf(sock) {
   // the current (possibly reconnected) socket.
   setSock(sock);
   startScheduler(sock);
+  // Supabase bridge: deliver Claude's approved outbox messages to the owner.
+  // Restarted on every connect so the single poller always uses this socket.
+  try { startBridge(sock); } catch (e) { console.error("[RF-BRIDGE] couldn't start:", e.message); }
   // Restart every 12 h at a quiet moment, and when nothing has come in for too
   // long; a RELINK file in the bot folder makes it DM you a link code.
   startAutoRestart();

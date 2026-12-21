@@ -206,6 +206,22 @@ const checkDependencies = () => {
   installDependencies();
 };
 
+// Packages RED FLAG needs on top of stock Mellow. `yarn add` records them in
+// Mellow's package.json, so later installs keep them. A failure here is logged
+// and skipped: the feature that needs the package stays off, the bot still runs.
+const RF_EXTRA_DEPS = [["@supabase/supabase-js", "^2"]];
+const ensureRfDeps = () => {
+  for (const [name, range] of RF_EXTRA_DEPS) {
+    if (existsSync(path.resolve("mellow-md/node_modules", name, "package.json"))) continue;
+    console.log(`[RF] installing ${name}…`);
+    try {
+      execSync(`yarn add ${name}@${range} --non-interactive --ignore-engines`, {stdio: "inherit", cwd: "mellow-md"});
+    } catch (err) {
+      console.warn(`[RF] couldn't install ${name} (${err.message}); the feature that needs it stays off.`);
+    }
+  }
+};
+
 const mellowPath = "./mellow-md";
 const packageJsonPath = path.join(mellowPath, "package.json");
 
@@ -215,6 +231,7 @@ await (async ()=> {
     await cloneRepo();
   }
   checkDependencies();
+  ensureRfDeps();
   cleanupDisk();
   applyRf();
   applyBranding();

@@ -11,6 +11,7 @@ import {
   addGpa, gpaHistory,
 } from '../db/queries.js';
 import { reply, PREFIX, parseWhen, fmtDT, fmtDuration } from '../lib/helpers.js';
+import { noteForClaude } from './bridge.js';
 
 const DAYS = { mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6, sun: 7 };
 const DAY_NAMES = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -175,12 +176,21 @@ async function handleCgpa(sock, msg, args) {
 }
 
 // ── notes ────────────────────────────────────────────────────────────────────
+// .note does two things: saves the note here (as it always has — first word is
+// the tag, so .notes <tag> finds it) AND, for the owner with the Supabase bridge
+// on, sends the full text to Claude as a bot.events 'note'. A one-word note
+// (".note test") is kept here under the tag "claude".
 async function handleNote(sock, msg, args) {
-  const tag = args[0];
-  const text = args.slice(1).join(' ').trim();
-  if (!tag || !text) return reply(sock, msg, `Usage: *${PREFIX()}note <tag> <text>*`);
+  const words = args.map(String).filter(Boolean);
+  if (!words.length) return reply(sock, msg, `Usage: *${PREFIX()}note <text>* or *${PREFIX()}note <tag> <text>*`);
+  const tag = words.length > 1 ? words[0] : 'claude';
+  const text = words.length > 1 ? words.slice(1).join(' ') : words[0];
   const id = addNote(tag, text);
-  return reply(sock, msg, `📝 Note *#${id}* saved under *${tag.toLowerCase()}*.`);
+  const forClaude = await noteForClaude(sock, msg, words).catch(() => ({ ok: false, error: 'unexpected error' }));
+  if (!forClaude) return reply(sock, msg, `📝 Note *#${id}* saved under *${tag.toLowerCase()}*.`); // not the owner / bridge off
+  return reply(sock, msg, forClaude.ok
+    ? 'Noted, Claude sees it on the next visit.'
+    : `📝 Saved here as note *#${id}*, but Claude couldn't get it (${forClaude.error}).`);
 }
 async function handleNotes(sock, msg, args) {
   const tag = args[0];
