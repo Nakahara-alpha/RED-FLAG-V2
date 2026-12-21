@@ -226,7 +226,9 @@ const handleSingleMessage = async (sock, msg, type) => {
 
 const handleGroupUpdate = async (sock, update) => {
   const { id, action, participants } = update;
-  groupCache.delete(id);
+  // Mellow's groupCache was a Map (.delete) and is now a NodeCache (.del).
+  if (typeof groupCache.del === "function") groupCache.del(id);
+  else groupCache.delete?.(id);
   switch (action) {
     case "add":
       await handleWelcomeEvent(sock, id, participants);
