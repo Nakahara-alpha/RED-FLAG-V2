@@ -184,3 +184,19 @@ test('schedule_action can repeat and can run a bot command directly', async () =
   assert.match((await tool.run({ instruction: 'x', repeat: 'daily 9am', command: 'session' }, { chatId: 'c' })).error, /can't be scheduled/);
   assert.match((await tool.run({ instruction: 'x', repeat: 'sometimes' }, { chatId: 'c' })).error, /couldn't read repeat/);
 });
+
+test('owner title: plain "supreme Red Flag" is restyled; the ordinary phrase is left alone', async () => {
+  const { mod } = await loadNexus({ claudeComplete: async () => ({ content: [] }) });
+  assert.equal(mod.fixOwnerTitle('Yes, my supreme Red Flag.'), 'Yes, my supreme 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺.');
+  assert.equal(mod.fixOwnerTitle('The Supreme RED FLAG has spoken'), 'The Supreme 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 has spoken');
+  assert.equal(mod.fixOwnerTitle('bow to the supreme redflag'), 'bow to the supreme 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺');
+  assert.equal(mod.fixOwnerTitle("that's a red flag ngl"), "that's a red flag ngl");
+  assert.equal(mod.fixOwnerTitle('The Supreme 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 is right'), 'The Supreme 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 is right');
+});
+
+test('owner title: a final reply that drops the styling gets it back', async () => {
+  const claudeComplete = async () => ({ content: [{ type: 'text', text: 'At your service, supreme Red Flag.' }] });
+  const { mod } = await loadNexus({ claudeComplete, env: { ANTHROPIC_API_KEY: 'x', OWNER_NAME: 'The Supreme 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺' } });
+  const out = await mod.askNexus('hi', { chatId: 'c@s.whatsapp.net', speaker: { role: 'owner', name: 'me', jid: 'owner@s.whatsapp.net' } });
+  assert.match(out.text, /supreme 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺/);
+});
