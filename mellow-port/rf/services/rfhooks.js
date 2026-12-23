@@ -17,6 +17,7 @@ import { startAutoRestart, noteInbound, checkRelinkRequest } from "./auto-restar
 import { noteCommand, reportPreviousStop } from "./blackbox.js";
 import { startBridge } from "./supabase-bridge.js";
 import { startLease } from "./instabox-lease.js";
+import { startWakePage } from "./wake-page.js";
 
 export async function attachRf(sock) {
   console.log(`[RF] bot account: ${sock?.user?.id || "?"} (lid: ${sock?.user?.lid || "none"})`);
@@ -30,6 +31,8 @@ export async function attachRf(sock) {
   try { startBridge(sock); } catch (e) { console.error("[RF-BRIDGE] couldn't start:", e.message); }
   // On Instabox: hold an activity lease while the bot runs (off elsewhere).
   try { startLease(); } catch (e) { console.error("[RF-LEASE] couldn't start:", e.message); }
+  // The owner's "ON button" page (off unless WAKE_PAGE_PORT is set).
+  try { startWakePage(sock); } catch (e) { console.error("[RF-WAKE] couldn't start:", e.message); }
   // Restart every 12 h at a quiet moment, and when nothing has come in for too
   // long; a RELINK file in the bot folder makes it DM you a link code.
   startAutoRestart();
