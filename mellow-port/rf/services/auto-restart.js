@@ -24,7 +24,25 @@ const DEAF_EVERY_MS = 3 * HOUR;
 const log = (...a) => console.log("[RF-RESTART]", ...a);
 const num = (v, d) => (v === undefined || v === null || String(v).trim() === "" || !Number.isFinite(Number(v)) ? d : Number(v));
 
-const A = { lastInboundAt: BOOT_AT, timer: null, restarting: false };
+const PAUSE_GAP_MS = 3 * MIN; // the check runs every minute; a longer gap means the server was paused
+
+const A = { lastInboundAt: BOOT_AT, timer: null, restarting: false, lastCheckAt: 0, pausedMs: 0 };
+
+/** Time the server spent paused is neither silence nor uptime. Without this, the
+ *  bot restarted itself just after every wake ("no messages for 207 min").
+ *  Returns how long it was paused before this check (0 normally). */
+export function notePause(now = Date.now()) {
+  const gap = A.lastCheckAt ? now - A.lastCheckAt : 0;
+  A.lastCheckAt = now;
+  if (gap < PAUSE_GAP_MS) return 0;
+  A.pausedMs += gap;
+  A.lastInboundAt = now;
+  log(`server was paused for ${Math.round(gap / MIN)} min; not counting it as silence`);
+  return gap;
+}
+
+/** Boot time moved forward by the time spent paused, and the last sign of life. */
+export const restartClock = () => ({ bootAt: BOOT_AT + A.pausedMs, lastInboundAt: A.lastInboundAt });
 
 /** Called for every incoming message (rfhooks). */
 export function noteInbound(at = Date.now()) { A.lastInboundAt = at; }
@@ -75,10 +93,12 @@ export async function restartNow(reason, { root = rootDir(), exit = (c) => proce
 export function startAutoRestart({ root = rootDir(), env = process.env, exit, watHour } = {}) {
   if (A.timer) return;
   const hourOf = watHour || ((t) => new Date(t + num(env.TZ_OFFSET_MIN, 60) * MIN).getUTCHours());
+  A.lastCheckAt = Date.now();
   A.timer = setInterval(() => {
     try {
       const now = Date.now();
-      const why = restartReason({ now, bootAt: BOOT_AT, lastInboundAt: A.lastInboundAt, env, watHour: hourOf, lastDeafAt: Number(sessionState(root).lastDeafRestartAt || 0) });
+      notePause(now);
+      const why = restartReason({ now, ...restartClock(), env, watHour: hourOf, lastDeafAt: Number(sessionState(root).lastDeafRestartAt || 0) });
       if (why) void restartNow(why, { root, exit });
     } catch (e) { log("check failed:", e.message); }
   }, MIN);
@@ -110,4 +130,4 @@ export function autoRestartStatus(root = rootDir(), env = process.env) {
   };
 }
 
-export function _resetForTests() { clearInterval(A.timer); Object.assign(A, { lastInboundAt: Date.now(), timer: null, restarting: false }); }
+export function _resetForTests() { clearInterval(A.timer); Object.assign(A, { lastInboundAt: Date.now(), timer: null, restarting: false, lastCheckAt: 0, pausedMs: 0 }); }

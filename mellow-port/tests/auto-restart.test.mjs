@@ -69,3 +69,22 @@ test('a RELINK file in the bot folder makes it DM a link code once', async () =>
   assert.equal(started[0].sock, sock);
   assert.equal(started[0].manual, true);
 });
+
+test('time the server spent paused is not silence or uptime, but real silence after waking still counts', () => {
+  const restore = quiet();
+  try {
+    R._resetForTests();
+    const t0 = Date.now(), env = {};
+    const why = (now) => R.restartReason({ now, ...R.restartClock(), env, watHour: noon });
+    R.notePause(t0);
+    assert.equal(R.notePause(t0 + MIN), 0);                       // a normal minute
+    const woke = t0 + MIN + 207 * MIN;
+    assert.equal(R.notePause(woke), 207 * MIN);
+    assert.equal(why(woke), null);                                // used to restart right here
+    for (let i = 1; i <= 95; i++) R.notePause(woke + i * MIN);
+    assert.equal(why(woke + 95 * MIN), 'no incoming messages for 95 min');
+    R.noteInbound(woke + 95 * MIN);
+    R.notePause(woke + 14 * H);                                   // asleep overnight: not 12 h of uptime
+    assert.equal(why(woke + 14 * H), null);
+  } finally { R._resetForTests(); restore(); }
+});
