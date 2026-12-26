@@ -8,8 +8,11 @@
 // or weekly slot missed while the bot was offline still runs late as long as
 // it's the same day (WAT); slots from earlier days are dropped, never a burst.
 import { nextOccurrence } from '../commands/productivity.js';
-import { dueNexusTasks, markNexusTask, rescheduleNexusTask } from '../db/queries.js';
+import { dueNexusTasks, markNexusTask, rescheduleNexusTask, requeueNexusTask } from '../db/queries.js';
 import { fmtDT, dmOwner, wat } from '../lib/helpers.js';
+
+const MAX_RESENDS = 5;
+const resends = new Map(); // `${task id}:${slot}` → times put back because WhatsApp was disconnected
 
 const LATE_GRACE_MS = 10 * 60 * 1000; // a 23:59 slot caught at 00:00 still counts
 
@@ -53,7 +56,7 @@ async function runCommand(sock, t) {
     sock, chatId: t.chat_id, isGroup: t.chat_id.endsWith('@g.us'), scheduled: true,
     speaker: { jid: null, name: 'scheduled task', role: roleOf(t) },
   });
-  if (r?.error) throw new Error(r.error);
+  if (r?.error) throw Object.assign(new Error(r.error), { unsent: r.unsent === true });
   return r;
 }
 
@@ -95,7 +98,7 @@ export async function runTaskNow(sock, t, deps = {}) {
 /** Fire every due task once. Returns the ids that ran. */
 export async function fireDueTasks(sock, now = Date.now(), deps = {}) {
   const d = {
-    due: dueNexusTasks, mark: markNexusTask, reschedule: rescheduleNexusTask,
+    due: dueNexusTasks, mark: markNexusTask, reschedule: rescheduleNexusTask, requeue: requeueNexusTask,
     runCommand, runNexus, notifyOwner: (text) => dmOwner(sock, text), ...deps,
   };
   const ran = [];
@@ -114,7 +117,17 @@ export async function fireDueTasks(sock, now = Date.now(), deps = {}) {
       if ((t.kind || 'nexus') === 'command') await d.runCommand(sock, t);
       else await d.runNexus(sock, t, now);
       ran.push(t.id);
+      resends.delete(`${t.id}:${t.run_at}`);
     } catch (e) {
+      // Nothing left the bot (disconnected): put the slot back and try again.
+      const slot = `${t.id}:${t.run_at}`, tries = resends.get(slot) || 0;
+      if (e.unsent && tries < MAX_RESENDS) {
+        resends.set(slot, tries + 1);
+        d.requeue(t.id, t.run_at);
+        console.warn(`[RF] task #${t.id} couldn't post (WhatsApp disconnected); trying again shortly`);
+        continue;
+      }
+      resends.delete(slot);
       console.error(`[RF] task #${t.id} failed:`, e.message);
       if ((t.kind || 'nexus') === 'command') {
         const where = t.chat_id.endsWith('@g.us') ? 'a group' : 'a chat';

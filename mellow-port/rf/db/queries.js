@@ -674,6 +674,10 @@ export function dueNexusTasks(now) {
 export function markNexusTask(id, status = 'fired') {
   getDb().prepare('UPDATE nexus_tasks SET status=?, fired_at=? WHERE id=?').run(status, Date.now(), id);
 }
+/** Put a slot back after it couldn't be posted — unless the task was stopped or changed meanwhile. */
+export function requeueNexusTask(id, runAt) {
+  getDb().prepare("UPDATE nexus_tasks SET status='pending', run_at=? WHERE id=? AND status IN ('pending','fired')").run(runAt, id);
+}
 export function listNexusTasks(limit = 20, chatId = null) {
   return chatId
     ? getDb().prepare("SELECT * FROM nexus_tasks WHERE status='pending' AND chat_id=? ORDER BY run_at ASC LIMIT ?").all(chatId, limit)

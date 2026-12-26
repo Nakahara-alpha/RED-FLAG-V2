@@ -19,6 +19,7 @@ import { searchCommands, refreshRegistry } from '../commands/menu.js';
 import { sendViewOnceText, quotedViewOnceText, resolveViewOnceMedia, revealFailureText } from '../commands/viewonce.js';
 import { formatRevealedText, mediaPayload } from '../lib/viewonce.js';
 import { airingBetween } from '../services/anime.js';
+import { isConnectionError } from './wake-gate.js';
 import {
   aiChat, claudeComplete, claudeReady, currentClaudeModel, currentProvider,
   geminiComplete, geminiReady, providerLabel, providerNoKeyMessage,
@@ -947,6 +948,7 @@ const TOOLS = [
       const hadOwnSend = Object.prototype.hasOwnProperty.call(sockRef, 'sendMessage');
       const origSend = sockRef.sendMessage;
       const captured = [];
+      let lostSends = 0; // sends that failed because WhatsApp was disconnected
       const record = async (jid, content) => {
         try {
           const c = content && typeof content === 'object' ? content : {};
@@ -978,13 +980,14 @@ const TOOLS = [
             // undo it when the send actually failed.
             const i = entry ? captured.indexOf(entry) : -1;
             if (i >= 0) captured.splice(i, 1);
+            if (isConnectionError(e)) lostSends++;
             throw e;
           }
         };
       }
       try {
         try { await plugin.command.execute(sockRef, msg, parts, mellow); }
-        catch (e) { return { error: `the ${name} command failed: ${e.message}` }; }
+        catch (e) { return { error: `the ${name} command failed: ${e.message}`, unsent: lostSends > 0 && !captured.length }; }
         await new Promise(r => setTimeout(r, 300));   // let straggler sends land in the window
       } finally {
         if (typeof origSend === 'function') {
@@ -998,6 +1001,9 @@ const TOOLS = [
       // and the model fixes the target or reports honestly.
       if (captured.length && looksLikeCommandRefusal(all)) {
         return { error: `"${raw}" refused: ${all} — nothing actually happened. Fix the target/arguments if you can and retry once, or tell him plainly.` };
+      }
+      if (!captured.length && lostSends) {
+        return { error: `WhatsApp was disconnected, so "${raw}" posted nothing`, unsent: true };
       }
       if (!captured.length) {
         return { ok: true, summary: 'the command returned no reply; do not invent what it did.', deliveredMedia: false };

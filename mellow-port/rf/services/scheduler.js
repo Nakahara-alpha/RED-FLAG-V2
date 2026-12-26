@@ -20,6 +20,7 @@ import { nextOccurrence } from '../commands/productivity.js';
 import { resolveMentions } from '../commands/nexus.js';
 import { airingBetween, animeById } from './anime.js';
 import { fmtDT, fmtDuration, fetchJson, dmOwner, PREFIX } from '../lib/helpers.js';
+import { createWakeGate } from './wake-gate.js';
 
 const TICK_MS = 20 * 1000;
 // Ephemeral media retention (HARDEN #4): default 15 min, override MEDIA_RETENTION_MIN
@@ -42,7 +43,11 @@ let started = false;
 // re-reads rows the first hasn't marked yet → duplicate reminders/pomodoro.
 let ticking = false;
 
-export function setSock(s) { sock = s; }
+// After a server pause, jobs wait for a fresh connection (see wake-gate.js).
+const gate = createWakeGate();
+
+/** Called on every connection "open". */
+export function setSock(s) { sock = s; gate.connected(); }
 
 export function startScheduler(s) {
   if (s) sock = s;
@@ -91,8 +96,9 @@ async function flushBootNotes() {
 }
 
 async function tick() {
+  const ready = gate.ready(sock); // must see every beat, or a slow tick would look like a pause
   if (ticking) return;          // previous tick still running — skip this slot
-  if (!sock?.user) return;
+  if (!ready) return;           // nothing is marked done, so it all runs once connected
   ticking = true;
   const now = Date.now();
   try {

@@ -38,6 +38,7 @@ async function loadNexus({ claudeComplete, env = {}, fetchHeadlines = async () =
       '../commands/viewonce.js': { sendViewOnceText: noop, quotedViewOnceText: noop, resolveViewOnceMedia: noop, revealFailureText: noop },
       '../lib/viewonce.js': { formatRevealedText: noop, mediaPayload: noop },
       '../services/anime.js': { airingBetween: async () => [] },
+      './wake-gate.js': { isConnectionError: () => false },
       './ai-client.js': {
         aiChat: async () => '', claudeComplete, claudeReady: () => true, currentClaudeModel: () => 'claude-opus-5-5', currentProvider: () => 'claude',
         geminiComplete: noop, geminiReady: () => false, providerLabel: () => 'Claude', providerNoKeyMessage: () => 'no key', CLAUDE_TIMEOUT_MS: 90000,

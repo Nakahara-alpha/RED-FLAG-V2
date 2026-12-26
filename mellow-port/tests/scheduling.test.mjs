@@ -103,7 +103,7 @@ async function runnerModule() {
   return loadModule('rf/services/task-runner.js', {
     stubs: {
       '../commands/productivity.js': { nextOccurrence },
-      '../db/queries.js': { dueNexusTasks: () => [], markNexusTask() {}, rescheduleNexusTask() {} },
+      '../db/queries.js': { dueNexusTasks: () => [], markNexusTask() {}, rescheduleNexusTask() {}, requeueNexusTask() {} },
       '../lib/helpers.js': { fmtDT: fmt, dmOwner: async () => {}, wat },
     },
   });
@@ -151,6 +151,24 @@ test('runner: a failing command task tells the owner how to stop it', async () =
   assert.match(notes[0], /Scheduled task \*#9\* \(`airing` in a group\) failed: "airing" refused: AniList is down\n_Stop it with \.task stop 9_/);
   assert.equal(R.describeSchedule({ type: 'weekly', dow: 1, hh: 8, mm: 0 }), 'every Mon at 08:00');
   assert.equal(R.describeSchedule({ type: 'interval', ms: 7200000 }), 'every 2h');
+});
+
+test('runner: a post lost to a dropped connection keeps its slot and is retried, but not forever', async () => {
+  const R = await runnerModule();
+  const T = { id: 4, chat_id: 'g@g.us', kind: 'command', instruction: 'airing', run_at: NOW - 60000, schedule: JSON.stringify({ type: 'daily', hh: 17, mm: 39 }) };
+  const back = [], notes = [];
+  let down = true;
+  const deps = { due: () => [T], mark() {}, reschedule() {}, requeue: (id, at) => back.push([id, at]), notifyOwner: async (t) => notes.push(t),
+    runCommand: async () => { if (down) throw Object.assign(new Error('WhatsApp was disconnected'), { unsent: true }); } };
+  assert.deepEqual(plain(await R.fireDueTasks({}, NOW, deps)), []);
+  assert.deepEqual(back, [[4, T.run_at]]);
+  assert.equal(notes.length, 0);
+  down = false;
+  assert.deepEqual(plain(await R.fireDueTasks({}, NOW, deps)), [4]);
+  assert.equal(back.length, 1);
+  down = true;
+  for (let i = 0; i < 7; i++) await R.fireDueTasks({}, NOW, deps);
+  assert.ok(back.length < 8 && notes.length >= 1, 'gives up and tells the owner');
 });
 
 // ── .airing daily ────────────────────────────────────────────────────────────
