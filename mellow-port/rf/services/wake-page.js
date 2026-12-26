@@ -7,6 +7,12 @@
 // reaches it. It doesn't refresh itself once the bot is connected, so a page
 // left open doesn't pretend the server is in use.
 //
+// While the server is off, Instabox answers instead of this page (cooldown,
+// waking up, nothing listening). A small service worker keeps a copy of the page
+// on the phone and shows that instead, so it can turn those answers into a
+// countdown or a "waking up" screen. It only works after the page has been
+// opened once while the bot is on. When a cooldown ends it waits for a tap.
+//
 // Off unless WAKE_PAGE_PORT is set in config.env. WAKE_LINK (the full private
 // link) is optional: it lets a home-screen icon keep working after the
 // browser forgets its cookie.
@@ -46,22 +52,56 @@ const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8">
 *{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;padding:24px;background:#170b0d;color:#fbeeee;font:17px/1.5 system-ui,sans-serif;text-align:center}
 #lamp{width:168px;height:168px;border-radius:50%;border:0;display:grid;place-items:center;background:#3a2226;color:#fbeeee;cursor:pointer;transition:background .3s}
 #lamp svg{width:76px;height:76px}#lamp:focus-visible{outline:3px solid #fff;outline-offset:5px}
-body.on #lamp{background:#c81e2b}h1{margin:0;font-size:30px;line-height:1.2}p{margin:8px 0 0;color:#d3b9bc;max-width:32ch}
+body.on #lamp{background:#c81e2b}body.ready #lamp{box-shadow:0 0 0 6px #c81e2b}
+#c{font-size:64px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}#c[hidden]{display:none}h1{margin:0;font-size:30px;line-height:1.2}p{margin:8px 0 0;color:#d3b9bc;max-width:32ch}
 @media(prefers-reduced-motion:reduce){#lamp{transition:none}}
 </style></head><body>
-<button id="lamp" aria-label="Check again"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v8"/><path d="M6.6 6.6a7.7 7.7 0 1 0 10.8 0"/></svg></button>
-<div role="status"><h1 id="t">Server is awake</h1><p id="d">Connecting to WhatsApp…</p></div>
+<button id="lamp" aria-label="Turn on or check again"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v8"/><path d="M6.6 6.6a7.7 7.7 0 1 0 10.8 0"/></svg></button>
+<div id="c" role="timer" aria-live="off" hidden></div>
+<div role="status"><h1 id="t">Turning on…</h1><p id="d">Checking the server.</p></div>
 <script>
-var t=document.getElementById("t"),d=document.getElementById("d"),n=0,run=0;
-function show(on,a,b){document.body.className=on?"on":"";t.textContent=a;d.textContent=b}
-function check(id){if(id!==run)return;fetch("/status",{cache:"no-store"}).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(s){
-if(id!==run)return;if(s.connected)return show(true,"Bot is on","Connected to WhatsApp. You can close this page.");
-if(++n<20){show(false,"Server is awake","Connecting to WhatsApp…");setTimeout(function(){check(id)},3000)}
-else show(false,"Not connected yet","The server is awake but WhatsApp hasn't connected. Tap the button to check again.")
-}).catch(function(){if(id===run)show(false,"Can't reach the server","It may be asleep or resting. Close this and open your button again in a few minutes.")})}
-function start(){n=0;run++;show(false,"Server is awake","Checking the bot…");check(run)}
-document.getElementById("lamp").onclick=start;start();
+var $=function(i){return document.getElementById(i)},run=0,n=0,clock=0;
+function show(cls,a,b){clearInterval(clock);$("c").hidden=true;document.body.className=cls;$("t").textContent=a;$("d").textContent=b}
+function countdown(sec){
+var end=Date.now()+sec*1000,at=new Date(end).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
+show("","Server is resting","Instabox lets it start again at "+at+". Nothing can wake it before then.");
+function tick(){var s=Math.ceil((end-Date.now())/1000);
+if(s<=0)return show("ready","Ready to turn on","The rest is over. Tap the button to wake the bot.");
+var h=Math.floor(s/3600),m=Math.floor(s/60)%60,x=("0"+s%60).slice(-2);
+$("c").textContent=(h?h+":"+("0"+m).slice(-2):m)+":"+x;$("c").hidden=false}
+clock=setInterval(tick,500);tick()}
+function again(id,a,b,late){if(++n<30){show("",a,b);setTimeout(function(){check(id)},3000)}else show("ready",late,"Tap the button to check again.")}
+function check(id){if(id!==run)return;
+fetch("/status"+location.search,{cache:"no-store"}).then(function(r){return r.json().catch(function(){return{}}).then(function(j){
+if(id!==run)return;var e=j&&j.error||{};
+if(r.ok&&j.connected===true)return show("on","Bot is on","Connected to WhatsApp. You can close this page.");
+if(r.ok&&j.connected===false)return again(id,"Server is awake","Connecting to WhatsApp\u2026","WhatsApp hasn't connected yet");
+if(e.code==="machine_cooldown"){var s=Number(e.retryAfterSeconds||r.headers.get("Retry-After"));return countdown(s>0?s:60)}
+if(r.status===401||r.status===403)return show("","This link has expired","Open your newest private link and add it to your home screen again.");
+if(r.status===502)return again(id,"Server is awake","The bot is starting\u2026","The bot hasn't started yet");
+if(r.status===503||r.status===409)return again(id,"Waking the server\u2026","This can take up to a minute.","Still waking up");
+show("ready","Something went wrong","Instabox answered with error "+r.status+". Tap the button to try again.")})
+}).catch(function(){if(id===run)show("ready","Can't reach the server","Check your internet, then tap the button to try again.")})}
+function start(){n=0;run++;show("","Turning on\u2026","Checking the server.");check(run)}
+$("lamp").onclick=start;start();
+if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(function(){});
 </script></body></html>`;
+
+// Opening the app: use the live page when it answers quickly; otherwise show the
+// saved copy, which asks /status itself and explains what's going on.
+const WORKER = `const C="rf-wake-1";
+self.addEventListener("install",e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(c=>c.add("/")))});
+self.addEventListener("activate",e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C).map(x=>caches.delete(x)))).then(()=>self.clients.claim()))});
+self.addEventListener("fetch",e=>{
+if(e.request.mode!=="navigate"||new URL(e.request.url).pathname!=="/")return;
+const saved=()=>caches.open(C).then(c=>c.match("/"));
+const live=fetch(e.request).then(async r=>{
+if(r.type==="opaqueredirect")return r;
+if(r.ok){if(!r.redirected&&(r.headers.get("X-RF-Wake")==="1")){const c=await caches.open(C);await c.put("/",r.clone())}return r}
+return (await saved())||r});
+e.waitUntil(live.catch(()=>{}));
+const slow=new Promise(f=>setTimeout(f,2500)).then(saved).then(r=>r||live);
+e.respondWith(Promise.race([live,slow]).catch(async()=>(await saved())||Response.error()))});`;
 
 function manifest(env) {
   // Only an https link with a token is worth using; otherwise the plain page.
@@ -72,13 +112,14 @@ function manifest(env) {
 
 export function handleRequest(req, res, env = process.env) {
   const send = (code, type, body) => {
-    res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY" });
+    res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY", "X-RF-Wake": "1" });
     res.end(req.method === "HEAD" ? undefined : body);
   };
   if (req.method !== "GET" && req.method !== "HEAD") return send(405, "text/plain", "Not allowed");
   const path = String(req.url || "/").split("?")[0];
   if (path === "/") return send(200, "text/html; charset=utf-8", PAGE);
   if (path === "/status") return send(200, "application/json", JSON.stringify(botStatus()));
+  if (path === "/sw.js") return send(200, "text/javascript; charset=utf-8", WORKER);
   if (path === "/icon.png") return send(200, "image/png", ICON);
   if (path === "/manifest.webmanifest") return send(200, "application/manifest+json", manifest(env));
   return send(404, "text/plain", "Not found");

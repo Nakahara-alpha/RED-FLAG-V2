@@ -42,3 +42,17 @@ test("after a pause, an old socket doesn't count until it reconnects", async () 
     await new Promise((r) => setTimeout(r, 30));
   } finally { console.log = o; }
 });
+
+test("the phone keeps a copy of the page, and that worker is valid and leaks nothing", () => {
+  const env = { WAKE_LINK: "https://8787-abc.instabox.tech/?_token=ibp_secret" };
+  const sw = call("/sw.js", { env });
+  assert.equal(sw.code, 200);
+  assert.match(sw.headers["Content-Type"], /javascript/);
+  assert.doesNotThrow(() => new Function(sw.body));
+  assert.ok(!sw.body.includes("ibp_secret"));
+  const page = call("/", { env }).body;
+  const script = page.match(/<script>([\s\S]*)<\/script>/)[1];
+  assert.doesNotThrow(() => new Function(script));
+  assert.match(script, /machine_cooldown/);
+  assert.match(script, /serviceWorker/);
+});
