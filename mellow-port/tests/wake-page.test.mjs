@@ -55,4 +55,6 @@ test("the phone keeps a copy of the page, and that worker is valid and leaks not
   assert.doesNotThrow(() => new Function(script));
   assert.match(script, /machine_cooldown/);
   assert.match(script, /serviceWorker/);
+  assert.ok(script.includes(String.raw`_token=([\w.~-]+)`), 'regex survives the template string');
+  assert.ok(!page.includes('ibp_secret'));
 });

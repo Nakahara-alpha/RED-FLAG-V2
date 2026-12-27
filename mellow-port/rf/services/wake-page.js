@@ -54,14 +54,24 @@ const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8">
 #lamp svg{width:76px;height:76px}#lamp:focus-visible{outline:3px solid #fff;outline-offset:5px}
 body.on #lamp{background:#c81e2b}body.ready #lamp{box-shadow:0 0 0 6px #c81e2b}
 #c{font-size:64px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}#c[hidden]{display:none}h1{margin:0;font-size:30px;line-height:1.2}p{margin:8px 0 0;color:#d3b9bc;max-width:32ch}
+form{display:flex;flex-direction:column;gap:12px;width:100%;max-width:340px}form[hidden]{display:none}
+form input,form button{font:inherit;padding:13px 16px;border-radius:12px;border:1px solid #6d4349;background:#2a1519;color:#fbeeee;width:100%}form button{background:#c81e2b;border-color:#c81e2b;font-weight:600}
 @media(prefers-reduced-motion:reduce){#lamp{transition:none}}
 </style></head><body>
 <button id="lamp" aria-label="Turn on or check again"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v8"/><path d="M6.6 6.6a7.7 7.7 0 1 0 10.8 0"/></svg></button>
 <div id="c" role="timer" aria-live="off" hidden></div>
 <div role="status"><h1 id="t">Turning on…</h1><p id="d">Checking the server.</p></div>
+<form id="f" hidden><input id="k" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://8787-…?_token=…" aria-label="Your private link"><button>Connect</button></form>
 <script>
-var $=function(i){return document.getElementById(i)},run=0,n=0,clock=0;
-function show(cls,a,b){clearInterval(clock);$("c").hidden=true;document.body.className=cls;$("t").textContent=a;$("d").textContent=b}
+var $=function(i){return document.getElementById(i)},run=0,n=0,clock=0,mem="";
+// The proxy's cookie dies with the browser session, so the token is kept here too.
+function token(v){try{if(v)localStorage.setItem("wake",v);return localStorage.getItem("wake")||v||mem}catch(e){if(v)mem=v;return mem}}
+function find(u){var m=/[?&]_token=([\\w.~-]+)/.exec(u||"");return m?m[1]:""}
+token(find(location.search));
+function status(){var o={cache:"no-store"};return fetch("/status"+(find(location.search)?location.search:""),o).then(function(r){
+var k=token();return r.status===401&&k?fetch("/status?_token="+k,o):r})}
+function remember(){fetch("/manifest.webmanifest",{cache:"no-store"}).then(function(r){return r.ok?r.json():{}}).then(function(j){token(find(j.start_url))}).catch(function(){})}
+function show(cls,a,b){clearInterval(clock);$("c").hidden=true;$("f").hidden=true;document.body.className=cls;$("t").textContent=a;$("d").textContent=b}
 function countdown(sec){
 var end=Date.now()+sec*1000,at=new Date(end).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
 show("","Server is resting","Instabox lets it start again at "+at+". Nothing can wake it before then.");
@@ -72,24 +82,28 @@ $("c").textContent=(h?h+":"+("0"+m).slice(-2):m)+":"+x;$("c").hidden=false}
 clock=setInterval(tick,500);tick()}
 function again(id,a,b,late){if(++n<30){show("",a,b);setTimeout(function(){check(id)},3000)}else show("ready",late,"Tap the button to check again.")}
 function check(id){if(id!==run)return;
-fetch("/status"+location.search,{cache:"no-store"}).then(function(r){return r.json().catch(function(){return{}}).then(function(j){
+status().then(function(r){return r.json().catch(function(){return{}}).then(function(j){
 if(id!==run)return;var e=j&&j.error||{};
+if(r.ok)remember();
 if(r.ok&&j.connected===true)return show("on","Bot is on","Connected to WhatsApp. You can close this page.");
 if(r.ok&&j.connected===false)return again(id,"Server is awake","Connecting to WhatsApp\u2026","WhatsApp hasn't connected yet");
 if(e.code==="machine_cooldown"){var s=Number(e.retryAfterSeconds||r.headers.get("Retry-After"));return countdown(s>0?s:60)}
-if(r.status===401||r.status===403)return show("","This link has expired","Open your newest private link and add it to your home screen again.");
+if(r.status===401||r.status===403){show("","Connect your link","This phone isn't signed in. Paste your private link once and it will be remembered.");$("f").hidden=false;return}
 if(r.status===502)return again(id,"Server is awake","The bot is starting\u2026","The bot hasn't started yet");
 if(r.status===503||r.status===409)return again(id,"Waking the server\u2026","This can take up to a minute.","Still waking up");
 show("ready","Something went wrong","Instabox answered with error "+r.status+". Tap the button to try again.")})
 }).catch(function(){if(id===run)show("ready","Can't reach the server","Check your internet, then tap the button to try again.")})}
 function start(){n=0;run++;show("","Turning on\u2026","Checking the server.");check(run)}
-$("lamp").onclick=start;start();
+$("lamp").onclick=start;
+$("f").onsubmit=function(e){e.preventDefault();var k=find($("k").value);if(!k){$("d").textContent="That doesn't look like the full link. It should contain ?_token= near the end.";return}
+token(k);$("k").value="";if(location.search)history.replaceState(null,"","/");start()};
+start();
 if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(function(){});
 </script></body></html>`;
 
 // Opening the app: use the live page when it answers quickly; otherwise show the
 // saved copy, which asks /status itself and explains what's going on.
-const WORKER = `const C="rf-wake-1";
+const WORKER = `const C="rf-wake-2";
 self.addEventListener("install",e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(c=>c.add("/")))});
 self.addEventListener("activate",e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C).map(x=>caches.delete(x)))).then(()=>self.clients.claim()))});
 self.addEventListener("fetch",e=>{
