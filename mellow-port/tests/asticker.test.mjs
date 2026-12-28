@@ -93,6 +93,7 @@ test('helpful replies for no reply, silent video without saved sound, clear/stat
   const h = await harness({ audible: false, deps: { download: async () => { throw new Error('that file is too big (max 30 MB)'); } } });
   await h.run(undefined);
   assert.match(h.replies[0], /SOUND STICKERS/);
+  assert.doesNotMatch(h.replies[0], /\p{Extended_Pictographic}/u, 'no emoji: the owner asked for plain menus');
   await h.run({ videoMessage: {} });
   assert.match(h.replies[1], /too big/);
   const g = await harness({ audible: false });

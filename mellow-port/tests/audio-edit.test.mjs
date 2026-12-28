@@ -182,6 +182,7 @@ test('menus: every style shown works, every style is shown, lines fit a phone', 
   const flat = shown.map((s) => JSON.stringify(parse(s)));
   for (const n of Object.keys(E.STYLES)) assert.ok(flat.includes(JSON.stringify(parse(n))), `${n} is in the menu`);
   for (const [, line] of `${audio}\n${cut}`.matchAll(/`\.(?:audio|cut) ([^`]+)`/g)) assert.ok(!parse(line).error, line);
+  assert.doesNotMatch(audio + cut, /\p{Extended_Pictographic}/u, 'no emoji: the owner asked for plain menus');
   for (const l of audio.split('\n')) assert.ok(l.length <= 36, `too long: ${l}`);
 });
 
