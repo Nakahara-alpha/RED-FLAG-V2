@@ -397,7 +397,7 @@ async function handleNexus(sock, msg, args, mellow) {
     }
     // While it works: "typing…" in the chat, and one short note if it's really slow.
     const progressState = { updated: false, busy: 0, steps: 0 };
-    const progressMs = Math.max(5000, parseInt(process.env.NEXUS_PROGRESS_MS, 10) || 45000);
+    const progressMs = Math.max(5000, parseInt(process.env.NEXUS_PROGRESS_MS, 10) || 30000);
     const progress = startProgressNote(progressState, {
       waitMs: progressMs,
       send: (note) => reply(sock, msg, note),

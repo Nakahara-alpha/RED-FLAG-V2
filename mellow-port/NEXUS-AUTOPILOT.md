@@ -39,7 +39,7 @@ NEXUS's `schedule_action` now takes:
 - **No repeats:** a repeated lookup in the same turn reuses the first result. A repeated *action* that already worked is refused, so nothing gets double-posted.
 - **`send_update`:** on a long job NEXUS can post one short progress line (max 2 per turn).
 - **"typing…"** shows while it works.
-- **Progress note:** one "Still working on it." after 45 s, only if nothing has reached the chat yet.
+- **Progress note:** one "Still working on it." after 30 s, only if nothing has reached the chat yet.
 - **Prompting:** it's told to batch independent lookups and finish with one natural message, not a step log.
 
 ## 5. Autopilot: NEXUS with free will

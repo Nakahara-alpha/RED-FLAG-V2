@@ -9,7 +9,7 @@ export const PROGRESS_TEXT = '⚡ Still working on it.';
  * @param send (text) → the sent message
  * @param edit (key, content) → replaces the note
  */
-export function startProgressNote(state, { send, edit, waitMs = 45000, holdMs = 10000, maxHolds = 3, mergeMs = 20000 }) {
+export function startProgressNote(state, { send, edit, waitMs = 30000, holdMs = 10000, maxHolds = 1, mergeMs = 20000 }) {
   let timer, note = null, sentAt = 0, holds = 0;
   const fire = () => {
     if (state.updated) return;
