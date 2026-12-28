@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { reply, PREFIX, fmtDuration } from '../lib/helpers.js';
+import { rows as menuRows } from '../lib/menu-style.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Root img.jpg wins so the owner can swap the panel image without rebuilding
@@ -391,6 +392,16 @@ async function sendMenu(sock, msg, parts) {
   await reply(sock, msg, parts.text);
 }
 
+/** Commands with a menu of their own: .help shows that instead of a one-liner. */
+async function fullMenu(name) {
+  try {
+    if (name === 'cut') return (await import('./audio-edit.js')).cutHelp(PREFIX());
+    if (name === 'audio') return (await import('./audio-edit.js')).audioHelp(PREFIX());
+    if (name === 'asticker') return (await import('./asticker.js')).stickerHelp(PREFIX());
+  } catch { /* fall back to the short help */ }
+  return null;
+}
+
 export async function handleMenu(sock, msg, args) {
   // !help <command> → detailed help from the same source of truth
   const query = (args[0] || '').toLowerCase().replace(new RegExp(`^\\${PREFIX()}`), '');
@@ -398,9 +409,14 @@ export async function handleMenu(sock, msg, args) {
   if (query) {
     const h = findHelp(query);
     if (!h) return reply(sock, msg, `❓ No command called *${query}*. See *${PREFIX()}menu*.`);
+    const full = await fullMenu(h.name);
+    if (full) return reply(sock, msg, full);
+    // Several ways to use it → one per line instead of a long dotted row.
+    const ways = h.usage.split(/\s+·\s+/);
+    const usage = ways.length > 1 ? `\n${menuRows(ways.map((u, i) => [i ? u : PREFIX() + u])).join('\n')}` : ` \`${PREFIX()}${h.usage}\``;
     return reply(sock, msg,
       `📖 *${PREFIX()}${h.name}*\n${h.desc}\n\n` +
-      `*Usage:* \`${PREFIX()}${h.usage}\`` +
+      `*Usage:*${usage}` +
       (h.live ? '' : `\n*Example:* \`${h.example.startsWith('reply') ? h.example : PREFIX() + h.example}\``) +
       (h.aliases.length ? `\n*Aliases:* ${h.aliases.map(a => PREFIX() + a).join(', ')}` : ''));
   }

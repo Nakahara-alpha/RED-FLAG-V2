@@ -22,6 +22,8 @@ import {
   ensureAudioStickerProto, buildAudioSticker, runFfmpeg, toVoiceOpus, videoToAnimatedWebp, imageToCroppedWebp,
   hasAudioStream, stickerExif, addWebpExif, soundStickerOf, STICKER_SECONDS, isNoStream,
 } from '../lib/audio-sticker.js';
+import { rememberSoundSticker, recallSoundSticker } from '../services/sound-stickers.js';
+import { rows } from '../lib/menu-style.js';
 import { makeNoCropSticker } from './sticker.js';
 
 // Teach Baileys to read AND write sound stickers as soon as the plugin loads,
@@ -103,6 +105,11 @@ function quotedOf(msg, mellow) {
   const ctx = Object.values(content || {}).find(n => n?.contextInfo?.quotedMessage)?.contextInfo;
   return unwrapAll(ctx?.quotedMessage) || null;
 }
+/** ID of the replied message. */
+function quotedId(msg, mellow) {
+  if (mellow?.ctxInfo?.stanzaId) return mellow.ctxInfo.stanzaId;
+  return Object.values(unwrapAll(msg?.message) || {}).find(n => n?.contextInfo?.quotedMessage)?.contextInfo?.stanzaId || null;
+}
 const senderKey = (msg, mellow) => mellow?.senderID || msg.key.participant || msg.key.remoteJid;
 
 async function download(node, type) {
@@ -147,7 +154,11 @@ async function sendSoundSticker(sock, chatId, webpOrNode, opus, deps) {
     const { contextInfo, audioMessage: _oldSound, ...rest } = webpOrNode;
     stickerMessage = rest;
   }
-  return sock.relayMessage(chatId, buildAudioSticker(deps.proto, stickerMessage, audioMessage), {});
+  const id = await sock.relayMessage(chatId, buildAudioSticker(deps.proto, stickerMessage, audioMessage), {});
+  // Our own sends don't come back as incoming messages, so remember them here.
+  try { deps.remember(deps.proto, id, { ...stickerMessage, isAnimated: true, audioMessage }); }
+  catch (e) { console.error('[RF-AST] could not remember my own sound sticker:', e?.message || e); }
+  return id;
 }
 
 export const stickerHelp = (p) => [
@@ -156,44 +167,48 @@ export const stickerHelp = (p) => [
   '*FROM A VIDEO*',
   `Reply to it with \`${p}asticker\``,
   '',
-  '*YOUR OWN SOUND*',
+  '*WITH YOUR OWN SOUND*',
   `1. Reply to a voice note or song with \`${p}asticker\``,
   `2. Reply to a sticker, image or video with \`${p}asticker\``,
-  '> a video keeps its own sound unless you add *saved*',
   '',
-  '━━━ *OPTIONS* ━━━',
+  `*CROP* (add after ${p}asticker)`,
+  ...rows([
+    ['crop', 'fills the square'],
+    ['crop left', 'or right, top, bottom'],
+    ['crop bottom left', 'one corner'],
+    ['crop 30% 80%', 'exact spot: across, down'],
+    ['2x', 'zoom in (or 3x)'],
+    ['fit', 'whole picture, no crop'],
+  ]),
   '',
-  '*CROP*',
-  '> *crop* · fills the square',
-  '> *crop left* · right · top · bottom',
-  '> *crop bottom left* · one corner',
-  '> *crop 30% 80%* · exact spot (across, down)',
-  '> *2x* · *3x* · zoom in',
-  '> *fit* · whole picture (normal)',
-  '',
-  '*TIME*',
-  '> *1:05* · start at 1:05',
-  '> *video 0:12* · start only the picture there',
-  '> *sound 1:05* · start only the sound there',
-  `> *8s* · length, up to ${STICKER_SECONDS}s`,
+  `*TIME AND SOUND* (add after ${p}asticker)`,
+  ...rows([
+    ['1:05', 'start at 1:05'],
+    ['video 0:12', 'start only the picture there'],
+    ['sound 1:05', 'start only the sound there'],
+    ['8s', `length, up to ${STICKER_SECONDS}s`],
+    ['saved', 'use your saved sound'],
+  ]),
   '',
   '*REPLY TO A SOUND STICKER*',
-  `\`${p}asticker audio\``,
-  '> sends you its sound (add *mp3* for a file)',
-  `\`${p}asticker mute\``,
-  '> same sticker, no sound',
-  `\`${p}asticker grab\``,
-  '> saves its sound for your next sticker (works on videos too)',
+  ...rows([
+    [`${p}asticker audio`, 'sends its sound'],
+    [`${p}asticker mp3`, 'sends it as an MP3'],
+    [`${p}asticker mute`, 'same sticker, no sound'],
+    [`${p}asticker grab`, 'saves its sound'],
+  ]),
   '',
   '*MIX THEM*',
-  `\`${p}asticker crop right 1:05 6s\``,
+  ...rows([[`${p}asticker crop right 1:05 6s`]]),
   '',
-  `Forget the saved sound: *${p}asticker clear*`,
+  '*SAVED SOUND*',
+  ...rows([[`${p}asticker status`, 'what you have saved'], [`${p}asticker clear`, 'forget it']]),
 ].join('\n');
 
 export async function handleAsticker(sock, msg, args = [], mellow = {}, injected = {}) {
   const deps = {
     proto, prepareWAMessageMedia, download, runFfmpeg, toVoiceOpus, videoToAnimatedWebp, imageToCroppedWebp, hasAudioStream, makeNoCropSticker,
+    remember: rememberSoundSticker, recall: recallSoundSticker,
     ...injected,
   };
   const chatId = mellow.chatID || msg.key.remoteJid;
@@ -215,7 +230,8 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
   }
 
   const q = quotedOf(msg, mellow);
-  const sound = soundStickerOf(q);
+  // WhatsApp leaves the sound out of the quoted copy; the original is remembered.
+  const sound = soundStickerOf(q) || (q?.stickerMessage || q?.audioStickerMessage ? deps.recall(deps.proto, quotedId(msg, mellow)) : null);
 
   // ── working ON a sound sticker: get its sound, strip it, or keep it ──
   const isGrab = /^(grab|steal|save|keep)$/.test(sub);
@@ -235,7 +251,7 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
   if (/^(audio|sound|extract|getaudio|mp3)$/.test(sub) || /^(mute|silent|remove|nosound|strip|unsound)$/.test(sub) || (isGrab && !q?.audioMessage)) {
     if (!sound) {
       return reply(sock, msg, q?.stickerMessage
-        ? '🔇 That sticker has no sound — nothing to take.'
+        ? `🔇 I don't have a sound for that sticker. If it does play one, I haven't seen the original: *forward* it here, then reply to the forwarded one with *${p}asticker ${sub}*.`
         : `🔊 Reply to a *sound sticker* with *${p}asticker ${sub}*${isGrab ? ' (or to a video / voice note to keep its sound)' : ''}.`);
     }
     try {

@@ -18,6 +18,7 @@ import { noteCommand, reportPreviousStop } from "./blackbox.js";
 import { startBridge } from "./supabase-bridge.js";
 import { startLease } from "./instabox-lease.js";
 import { startWakePage } from "./wake-page.js";
+import { watchSoundStickers } from "./sound-stickers.js";
 
 export async function attachRf(sock) {
   console.log(`[RF] bot account: ${sock?.user?.id || "?"} (lid: ${sock?.user?.lid || "none"})`);
@@ -61,6 +62,10 @@ export async function attachRf(sock) {
   sock.__rfWired = true;
 
   startSocketHealth(sock);
+
+  // Sound stickers: a reply to one doesn't carry its sound, so remember them.
+  try { watchSoundStickers(sock, (await import("@whiskeysockets/baileys")).proto); }
+  catch (e) { console.error("[RF-AST] can't watch for sound stickers:", e?.message || e); }
 
   // Anything arriving (even a message it can't decrypt) proves WhatsApp still
   // delivers to this device; long silence in the daytime triggers a restart.

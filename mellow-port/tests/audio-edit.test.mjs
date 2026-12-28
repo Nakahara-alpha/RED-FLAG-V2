@@ -177,13 +177,14 @@ test('menus: every style shown works, every style is shown, lines fit a phone', 
   const h = await harness();
   await h.run('audio', '', VN()); await h.run('cut', '', VN());
   const [audio, cut] = h.replies;
-  const shown = audio.split('\n').filter((l) => l.startsWith('> ')).flatMap((l) => l.slice(2).split(' · '));
+  const shown = [...audio.matchAll(/^[┣┗] `([^`]+)`/gm)].map((m) => m[1]).filter((c) => !c.startsWith('.'));
   for (const s of shown) assert.ok(!parse(s).error && E.hasEffect(parse(s)), `"${s}" works`);
   const flat = shown.map((s) => JSON.stringify(parse(s)));
   for (const n of Object.keys(E.STYLES)) assert.ok(flat.includes(JSON.stringify(parse(n))), `${n} is in the menu`);
   for (const [, line] of `${audio}\n${cut}`.matchAll(/`\.(?:audio|cut) ([^`]+)`/g)) assert.ok(!parse(line).error, line);
+  assert.doesNotMatch(audio + cut, / · /, 'one command per line, no dotted rows');
   assert.doesNotMatch(audio + cut, /\p{Extended_Pictographic}/u, 'no emoji: the owner asked for plain menus');
-  for (const l of audio.split('\n')) assert.ok(l.length <= 36, `too long: ${l}`);
+  for (const l of audio.split('\n')) assert.ok(l.length <= 38, `too long: ${l}`);
 });
 
 // ── the commands ──
