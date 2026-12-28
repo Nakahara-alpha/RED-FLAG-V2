@@ -330,6 +330,7 @@ const MEDIA_COMMAND_REQUIREMENTS = new Map([
   ['nocrop', new Set(['image', 'video', 'sticker'])],
   ['n', new Set(['image', 'video', 'sticker'])],
   ['toimg', new Set(['sticker'])],
+  ...['cut', 'trim', 'audio', 'aedit', 'join', 'merge'].map((c) => [c, new Set(['audio', 'video', 'document'])]),
   ['take', new Set(['sticker'])],
 ]);
 function commandHasRepliedMedia(msg, allowed) {
@@ -917,7 +918,8 @@ const TOOLS = [
       if (neededMedia) {
         const hasUrl = parts.some(p => /^https?:\/\//i.test(p));
         if (!hasUrl && !commandHasRepliedMedia(ctx?.msg, neededMedia)) {
-          const what = neededMedia.has('image') ? 'an image/video/sticker he is replying to' : 'a sticker he is replying to';
+          const what = neededMedia.has('image') ? 'an image/video/sticker he is replying to' : neededMedia.has('audio') ? 'a voice note/song/video he is replying to' : 'a sticker he is replying to';
+          if (neededMedia.has('audio')) return { error: `"${name}" needs ${what}. His current message isn't one, so nothing was posted. Ask him to reply directly to the audio.` };
           return { error: `"${name}" needs ${what}. His current message isn't one, so nothing was posted. For keyword results use run_command("p sticker <query> <count>") or run_command("gif sticker <query> <count>"); if he meant a specific picture, ask him to reply directly to it.` };
         }
       }
@@ -1524,6 +1526,9 @@ const KEY_COMMAND_HINTS = new Map([
   ['setsudo', 'setsudo <number / reply / @mention> — trusted-helper access (everyday commands only, never group-destructive or bot-security ones)'],
   ['delsudo', 'delsudo <number / reply / @mention> — remove someone from sudo'],
   ['asticker', 'asticker — SOUND sticker (plays when tapped): reply to a video with sound → sticker with its audio; reply to a voice note/song to save its sound, then reply to any sticker/image/silent video with asticker to add it. Options mix freely: "crop" fills the square instead of bars (landscape clips!), "crop left/right/top/bottom" picks the part kept, a corner like "crop bottom left" keeps just that quarter, "2x"/"3x" zooms in tighter, "crop 30% 80%" is an exact spot (across, down), "1:05" starts picture+sound at 1:05, "video 0:12" / "sound 1:05" move just one, "8s" sets the length (max 15), "saved" uses the saved sound on a video. On a SOUND STICKER he replies to: "asticker audio" sends its sound (add mp3 for a file), "asticker mute" sends a silent copy, "asticker grab" saves its sound ("grab" also keeps just the sound of a video/voice note) — e.g. "asticker crop right video 0:12 sound 1:05 6s"'],
+  ['cut', 'cut — CUT the replied voice note / song / video sound: "cut 0:30 1:15" keeps that part, "cut 0:30" = from there to the end, "cut first 20s", "cut last 20s", "cut out 0:30 0:45" REMOVES that part. Effects can follow: "cut 0:30 1:15 fade"'],
+  ['audio', 'audio — effects on the replied voice note / song / video sound, mix freely: slowed, reverb, nightcore, 8d, "speed 1.5", "pitch -3", "bass 3", louder, quieter, "volume 150%", fade / "fade out 5" ("slowed reverb" is the usual ask)'],
+  ['join', 'join — join TWO audios: he replies to the first with join, then to the second with join'],
   ['task', 'task — schedule ANY bot command in this chat once or on repeat ("task daily 9am airing", "task monday 8am news", "task at 18:30 play calm down", "task list", "task stop 3"). You can do the same yourself with schedule_action (repeat + command)'],
   ['airing', 'airing — today\'s anime airing list; "airing daily 9am" makes it drop in THIS chat every day ("airing daily off" stops it)'],
   ['tiktok', 'tiktok — a TikTok video by LINK or by SEARCH WORDS ("tiktok burna boy dance" sends the top match); "tiktok search <words>" lists results and "tiktok 2" downloads #2. Use it for any "send me a tiktok of …" ask. Keep the words plain (no "very peak"). If TikTok\'s search is blocked it sends the closest YouTube video ITSELF, so never follow up with ytv for the same ask'],
