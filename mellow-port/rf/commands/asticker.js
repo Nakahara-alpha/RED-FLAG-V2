@@ -30,6 +30,7 @@ import { makeNoCropSticker } from './sticker.js';
 // i.e. before the socket connects, so incoming ones keep their sound.
 try { ensureAudioStickerProto(proto); } catch { /* not running inside Mellow (tests) */ }
 
+const SAVED = 'Sound saved. Now reply to a sticker, image or video.';
 const MAX_INPUT_BYTES = 30 * 1024 * 1024;
 const SAVED_TTL_MS = 60 * 60 * 1000;
 const saved = new Map(); // sender → { opus, at, label }
@@ -222,11 +223,11 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
   const savedAudio = store && Date.now() - store.at < SAVED_TTL_MS ? store : null;
   if (store && !savedAudio) saved.delete(key);
 
-  if (sub === 'clear') { saved.delete(key); return reply(sock, msg, '🔊 Saved sound cleared.'); }
+  if (sub === 'clear') { saved.delete(key); return reply(sock, msg, 'Saved sound cleared.'); }
   if (sub === 'status') {
     return reply(sock, msg, savedAudio
-      ? `🔊 You have a saved sound (${savedAudio.label}), kept for an hour. Reply to a sticker, image or video with *${p}asticker*.`
-      : `🔊 No saved sound. Reply to a voice note or song with *${p}asticker* to save one.`);
+      ? `You have a saved sound (${savedAudio.label}).`
+      : `No saved sound.`);
   }
 
   const q = quotedOf(msg, mellow);
@@ -243,9 +244,9 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
       const opus = await opusFrom(buf, extOf(grabVideo.mimetype, 'mp4'), soundStart, seconds, deps);
       if (!opus?.length) throw new Error('that video has no sound');
       saved.set(key, { opus, at: Date.now(), label: `from a video${soundStart ? ` at ${fmtTime(soundStart)}` : ''}` });
-      return reply(sock, msg, `🔊 Sound saved from that video (up to ${seconds}s). Now reply to any *sticker, image or video* with *${p}asticker* to put it on.`);
+      return reply(sock, msg, SAVED);
     } catch (err) {
-      return reply(sock, msg, `🔊 Couldn't take that video's sound: ${err?.message || 'unknown error'}`);
+      return reply(sock, msg, `Couldn't take that video's sound: ${err?.message || 'unknown error'}`);
     }
   }
   if (/^(audio|sound|extract|getaudio|mp3)$/.test(sub) || /^(mute|silent|remove|nosound|strip|unsound)$/.test(sub) || (isGrab && !q?.audioMessage)) {
@@ -257,10 +258,10 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
     }
     if (!sound) {
       return reply(sock, msg, answered
-        ? '🔇 That sticker has no sound.'
+        ? 'That sticker has no sound.'
         : q?.stickerMessage || q?.audioStickerMessage
-        ? `🔇 I couldn't get that sticker's sound. *Forward* it here, then reply to the forwarded one with *${p}asticker ${sub}*.`
-        : `🔊 Reply to a *sound sticker* with *${p}asticker ${sub}*${isGrab ? ' (or to a video / voice note to keep its sound)' : ''}.`);
+        ? `I couldn't get that sticker's sound. *Forward* it here, then reply to the forwarded one with *${p}asticker ${sub}*.`
+        : `Reply to a *sound sticker* with *${p}asticker ${sub}*${isGrab ? ' (or to a video / voice note to keep its sound)' : ''}.`);
     }
     try {
       if (/^(mute|silent|remove|nosound|strip|unsound)$/.test(sub)) {
@@ -271,7 +272,7 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
       if (!opus?.length) throw new Error('the sound came back empty');
       if (isGrab) {
         saved.set(key, { opus, at: Date.now(), label: 'from a sound sticker' });
-        return reply(sock, msg, `🔊 Sound saved from that sticker. Now reply to any *sticker, image or video* with *${p}asticker* to put it on.`);
+        return reply(sock, msg, SAVED);
       }
       if (sub === 'mp3' || args.some(a => /^mp3$/i.test(a))) {
         const mp3 = await deps.runFfmpeg(opus, ['-vn', '-c:a', 'libmp3lame', '-b:a', '128k', '-f', 'mp3'], 'ogg', 'mp3');
@@ -280,7 +281,7 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
       return reply(sock, msg, { audio: opus, mimetype: sound.audioMessage.mimetype || 'audio/ogg; codecs=opus', ptt: true });
     } catch (err) {
       console.error('[RF] asticker extract failed:', err?.message || err);
-      return reply(sock, msg, `🔊 Couldn't get that sticker's sound: ${err?.message || 'unknown error'}`);
+      return reply(sock, msg, `Couldn't get that sticker's sound: ${err?.message || 'unknown error'}`);
     }
   }
   const usage = stickerHelp(p);
@@ -293,7 +294,7 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
       if (!opus?.length) throw new Error('no sound came out of that audio');
       const label = `${q.audioMessage.ptt ? 'voice note' : 'audio'}${soundStart ? ` from ${fmtTime(soundStart)}` : ''}`;
       saved.set(key, { opus, at: Date.now(), label });
-      return reply(sock, msg, `🔊 Sound saved (${label}, up to ${seconds}s). Now reply to a *sticker, image or video* with *${p}asticker*.`);
+      return reply(sock, msg, SAVED);
     }
 
     const video = q.videoMessage || q.ptvMessage; // ptv = round video note
@@ -309,7 +310,7 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
       }
       if (!opus?.length) opus = savedAudio?.opus;
       if (!opus?.length) {
-        return reply(sock, msg, `🔊 That video has no sound. Save one first: reply to a voice note or song with *${p}asticker*, then try again.`);
+        return reply(sock, msg, `That video has no sound. Save one first: reply to an audio with *${p}asticker*.`);
       }
       const { pack, author } = packInfo();
       const webp = addWebpExif(await deps.videoToAnimatedWebp(buf, { seconds, start: videoStart || 0, crop }), stickerExif(pack, author));
@@ -320,10 +321,9 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
     if (q.stickerMessage || q.imageMessage || sound) {
       if (!savedAudio) {
         if (sound) {
-          return reply(sock, msg, `🔊 That's already a sound sticker.\n• *${p}asticker audio* — get its sound (add *mp3* for a file)\n• *${p}asticker mute* — a silent copy\n• *${p}asticker grab* — save its sound to put on another sticker\nTo swap its sound, save a new one first, then reply here again.`);
+          return reply(sock, msg, `That's already a sound sticker.\n${rows([[`${p}asticker audio`, 'sends its sound'], [`${p}asticker mute`, 'silent copy'], [`${p}asticker grab`, 'saves its sound']]).join('\n')}`);
         }
-        const what = q.imageMessage ? 'a photo' : 'a sticker';
-        return reply(sock, msg, `🔊 That's ${what} — it has no sound of its own.\nSave a sound first: reply to a voice note, song or video with *${p}asticker grab*, then reply to this again.`);
+        return reply(sock, msg, `No saved sound. Reply to an audio with *${p}asticker* first.`);
       }
       let target = sound || q.stickerMessage;
       if (!target) {
@@ -337,7 +337,7 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
     return reply(sock, msg, usage);
   } catch (err) {
     console.error('[RF] asticker failed:', err?.message || err);
-    return reply(sock, msg, `🔊 Couldn't make the sound sticker: ${err?.message || 'unknown error'}`);
+    return reply(sock, msg, `Couldn't make the sound sticker: ${err?.message || 'unknown error'}`);
   }
 }
 

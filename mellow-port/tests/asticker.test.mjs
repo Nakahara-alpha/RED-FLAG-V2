@@ -21,7 +21,7 @@ async function harness(over = {}) {
         ensureAudioStickerProto() { calls.push('ensure'); },
         buildAudioSticker: (_p, sticker, audio) => ({ audioStickerMessage: { sticker, audio } }),
         runFfmpeg: async (buf, args) => { calls.push(['ffmpeg', args.slice(0, 2).join(' ')]); return Buffer.from(`trim:${buf}`); },
-        toVoiceOpus: async (buf) => { if (over.opusError) throw new Error(over.opusError); return Buffer.from(`opus:${buf}`); },
+        toVoiceOpus: async (buf, _ext, seconds) => { calls.push(['opus', seconds]); if (over.opusError) throw new Error(over.opusError); return Buffer.from(`opus:${buf}`); },
         isNoStream: (e) => /does not contain any stream|matches no streams/i.test(String(e?.message || e)),
         videoToAnimatedWebp: async (buf, opts = {}) => { calls.push(['webp', JSON.parse(JSON.stringify(opts))]); return Buffer.from(`webp:${buf}`); },
         imageToCroppedWebp: async (buf, crop, ext) => Buffer.from(`crop${JSON.stringify(crop)}.${ext}:${buf}`),
@@ -68,7 +68,7 @@ test('a video with sound becomes a sound sticker of its own audio', async () => 
 test('save a voice note, then put it on a sticker, an image, or a silent video', async () => {
   const h = await harness({ audible: false });
   await h.run({ ephemeralMessage: { message: { audioMessage: { tag: 'vn', ptt: true, mimetype: 'audio/ogg' } } } });
-  assert.match(h.replies[0], /Sound saved \(voice note/);
+  assert.match(h.replies[0], /^Sound saved\. Now reply to a sticker, image or video\.$/);
 
   await h.run({ stickerMessage: { url: 'u', contextInfo: { quoted: 1 } } });
   assert.equal(h.relays[0].content.audioStickerMessage.sticker.url, 'u');
@@ -83,14 +83,15 @@ test('save a voice note, then put it on a sticker, an image, or a silent video',
 
   // Saved sounds are per person.
   await h.run({ stickerMessage: { url: 'u' } }, [], 'bob');
-  assert.match(h.replies.at(-1), /That's a sticker — it has no sound of its own/);
+  assert.match(h.replies.at(-1), /No saved sound\. Reply to an audio/);
 });
 
 test('"saved" overrides a video\'s own sound; a start time trims first', async () => {
   const h = await harness();
   await h.run({ audioMessage: { tag: 'song', mimetype: 'audio/mpeg' } }, ['1:05']);
   assert.deepEqual(h.calls.find(c => Array.isArray(c)), ['ffmpeg', '-ss 65']);
-  assert.match(h.replies[0], /audio from 1:05/);
+  await h.run(null, ['status']);
+  assert.match(h.replies.at(-1), /saved sound \(audio from 1:05\)/);
   await h.run({ videoMessage: { tag: 'clip' } }, ['saved']);
   assert.equal(h.relays[0].content.audioStickerMessage.audio.up, 'opus:trim:audio:song');
 });
@@ -112,7 +113,7 @@ test('helpful replies for no reply, silent video without saved sound, clear/stat
   assert.match(g.replies[3], /You have a saved sound/);
   await g.run(undefined, ['clear']);
   await g.run({ stickerMessage: {} });
-  assert.match(g.replies.at(-1), /it has no sound of its own/);
+  assert.match(g.replies.at(-1), /No saved sound\. Reply to an audio/);
   assert.equal(g.relays.length, 0);
 });
 
@@ -125,7 +126,7 @@ test('crop / position / length / start options reach the video, image and sound'
 
   const g = await harness();
   await g.run({ audioMessage: { tag: 'vn', ptt: true } }, ['8s']);
-  assert.match(g.replies[0], /up to 8s/);
+  assert.ok(g.calls.some(c => c[0] === 'opus' && c[1] === 8), 'saved sound is 8s long');
   await g.run({ imageMessage: { tag: 'pic', mimetype: 'image/png' } }, ['crop', '30%']);
   assert.equal(g.relays[0].content.audioStickerMessage.sticker.up, 'crop{"x":0.3,"y":0.3,"zoom":1}.png:image:pic');
   await g.run({ imageMessage: { tag: 'pic' } }, []);
@@ -217,13 +218,13 @@ test('sound sticker → silent copy (audio removed)', async () => {
 test('grab a sound from a sound sticker or a video, then put it on something else', async () => {
   const h = await harness();
   await h.run(soundSticker(), ['grab']);
-  assert.match(h.replies[0], /Sound saved from that sticker/);
+  assert.match(h.replies[0], /^Sound saved\./);
   await h.run({ imageMessage: { tag: 'pic' } }, []);
   assert.equal(h.relays[0].content.audioStickerMessage.audio.up, 'audio:snd');
 
   const g = await harness();
   await g.run({ videoMessage: { tag: 'clip', mimetype: 'video/mp4' } }, ['grab', 'sound', '0:20', '5s']);
-  assert.match(g.replies[0], /Sound saved from that video \(up to 5s\)/);
+  assert.match(g.replies[0], /^Sound saved\./);
   assert.deepEqual(g.calls.find(c => Array.isArray(c) && c[0] === 'ffmpeg'), ['ffmpeg', '-ss 20']);
   await g.run({ stickerMessage: { url: 's2' } }, []);
   assert.equal(g.relays[0].content.audioStickerMessage.audio.up, 'opus:trim:video:clip');
@@ -245,9 +246,9 @@ test('swapping a sound sticker\'s sound drops the old one; clear messages otherw
   await g.run({ stickerMessage: { url: 'plain' } }, ['audio']);
   assert.match(g.replies[0], /couldn't get that sticker's sound[\s\S]*Forward/);
   await g.run({ imageMessage: {} }, []);
-  assert.match(g.replies[1], /That's a photo — it has no sound of its own/);
+  assert.match(g.replies[1], /No saved sound\. Reply to an audio/);
   await g.run({ stickerMessage: {} }, []);
-  assert.match(g.replies[2], /That's a sticker — it has no sound of its own/);
+  assert.match(g.replies[2], /No saved sound\. Reply to an audio/);
 });
 
 test('round video notes (ptv) work like videos', async () => {
@@ -259,9 +260,9 @@ test('round video notes (ptv) work like videos', async () => {
 test('an audio with no sound in it gets a plain answer, not ffmpeg\'s "Invalid argument"', async () => {
   const h = await harness({ opusError: 'ffmpeg failed: Output file does not contain any stream' });
   await h.run({ audioMessage: { tag: 'vn', mimetype: 'audio/ogg; codecs=opus', ptt: true } }, []);
-  assert.equal(h.replies.at(-1), "🔊 Couldn't make the sound sticker: there's no sound in it");
+  assert.equal(h.replies.at(-1), "Couldn't make the sound sticker: there's no sound in it");
   await h.run({ audioMessage: { tag: 'vn', mimetype: 'audio/ogg; codecs=opus', ptt: true } }, ['1:05']);
-  assert.equal(h.replies.at(-1), "🔊 Couldn't make the sound sticker: there's no sound at 1:05 in it (is it shorter than that?)");
+  assert.equal(h.replies.at(-1), "Couldn't make the sound sticker: there's no sound at 1:05 in it (is it shorter than that?)");
 });
 
 
@@ -275,7 +276,7 @@ test('mute / audio / grab work although the quoted copy has lost its sound', asy
   await h.run(QUOTE, ['mute'], 'alice', 'MSG1');
   assert.equal(h.sentObjs[1].sticker.toString(), 'sticker:stk');
   await h.run(QUOTE, ['grab'], 'alice', 'MSG1');
-  assert.match(h.replies.at(-1), /Sound saved from that sticker/);
+  assert.match(h.replies.at(-1), /^Sound saved\./);
   // Same picture, other message (a silent copy): not mistaken for the sound sticker.
   await h.run(QUOTE, ['audio'], 'alice', 'MSG2');
   assert.match(h.replies.at(-1), /couldn't get that sticker's sound/);
@@ -296,5 +297,5 @@ test('a sound sticker the bot never saw is fetched from the phone', async () => 
   await h.run(QUOTE, ['mute'], 'alice', 'OLD');
   assert.equal(h.sentObjs[0].sticker.toString(), 'sticker:stk');
   await h.run(QUOTE, ['audio'], 'alice', 'PLAIN');
-  assert.equal(h.replies.at(-1), '🔇 That sticker has no sound.');
+  assert.equal(h.replies.at(-1), 'That sticker has no sound.');
 });
