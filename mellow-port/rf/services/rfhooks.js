@@ -20,8 +20,11 @@ import { startBridge } from "./supabase-bridge.js";
 import { startLease } from "./instabox-lease.js";
 import { startWakePage } from "./wake-page.js";
 import { watchSoundStickers } from "./sound-stickers.js";
+import { claimOwnCommands } from "../lib/own-commands.js";
 
 export async function attachRf(sock) {
+  // First, so no message can reach a stock command that we replace.
+  try { await claimOwnCommands(); } catch (e) { console.error("[RF] stock commands may answer for ours:", e.message); }
   console.log(`[RF] bot account: ${sock?.user?.id || "?"} (lid: ${sock?.user?.lid || "none"})`);
   // Scheduler: digest, reminders, deadlines, habits, recurring, birthdays, anime
   // episode DMs, nightly backup. Interval is set once; setSock keeps it pointed at
