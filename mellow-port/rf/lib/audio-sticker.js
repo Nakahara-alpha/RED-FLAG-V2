@@ -226,11 +226,35 @@ export function stickerExif(pack, author) {
   return Buffer.concat([header, json]);
 }
 
-/** Put pack/author EXIF into an extended (VP8X) WebP. Other WebPs are returned unchanged. */
+/** Header that turns a simple still WebP into an extended one, which is what can hold a name. */
+function extendedHeader(webp) {
+  const kind = webp.toString('ascii', 12, 16);
+  let width, height, alpha = false;
+  if (kind === 'VP8 ' && webp.readUIntBE(23, 3) === 0x9d012a) {
+    width = webp.readUInt16LE(26) & 0x3fff; height = webp.readUInt16LE(28) & 0x3fff;
+  } else if (kind === 'VP8L' && webp[20] === 0x2f) {
+    const bits = webp.readUInt32LE(21);
+    width = (bits & 0x3fff) + 1; height = ((bits >>> 14) & 0x3fff) + 1; alpha = !!((bits >>> 28) & 1);
+  } else return null;
+  if (!width || !height) return null;
+  const head = Buffer.alloc(18);
+  head.write('VP8X', 0, 'ascii');
+  head.writeUInt32LE(10, 4);
+  head[8] = alpha ? 0x10 : 0;
+  head.writeUIntLE(width - 1, 12, 3);
+  head.writeUIntLE(height - 1, 15, 3);
+  return head;
+}
+
+/** Put pack/author EXIF into a WebP, replacing any it has. Anything else is returned unchanged. */
 export function addWebpExif(webp, exif) {
   if (webp.length < 30 || webp.toString('ascii', 0, 4) !== 'RIFF' || webp.toString('ascii', 8, 12) !== 'WEBP') return webp;
-  if (webp.toString('ascii', 12, 16) !== 'VP8X') return webp;
   const chunks = [];
+  if (webp.toString('ascii', 12, 16) !== 'VP8X') {
+    const head = extendedHeader(webp);
+    if (!head) return webp;
+    chunks.push(head);
+  }
   for (let off = 12; off + 8 <= webp.length;) {
     const id = webp.toString('ascii', off, off + 4);
     const size = webp.readUInt32LE(off + 4);

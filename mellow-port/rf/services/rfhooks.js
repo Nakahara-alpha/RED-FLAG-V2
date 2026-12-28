@@ -9,6 +9,7 @@ import { attachHistorySync } from "./history.js";
 import { syncSavedContacts } from "../lib/contact-sync.js";
 import { checkAntiword } from "./antiword.js";
 import { brandContent } from "../branding.mjs";
+import { nameOutgoingSticker } from "../lib/sticker-name.js";
 import { startSocketHealth } from "./socket-health.js";
 import { captureViewOnce, cacheViewOnceMedia } from "../commands/viewonce.js";
 import { handleTttMessage } from "../commands/ttt.js";
@@ -49,6 +50,7 @@ export async function attachRf(sock) {
       const sendMessage = sock.sendMessage.bind(sock);
       sock.sendMessage = (jid, content, options) => {
         try { content = brandContent(content); } catch { /* never block a send */ }
+        try { content = nameOutgoingSticker(content); } catch { /* never block a send */ }
         return sendMessage(jid, content, options);
       };
       sock.__rfBranded = true;

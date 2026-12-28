@@ -28,8 +28,8 @@ async function harness(over = {}) {
         hasAudioStream: async () => over.audible ?? true,
         stickerExif: () => Buffer.from('exif'),
         soundStickerOf: (m) => { const st = m?.audioStickerMessage?.message?.stickerMessage || m?.stickerMessage; return st?.audioMessage ? st : null; },
-        addWebpExif: (w) => Buffer.from(`${w}+exif`),
       },
+      '../lib/sticker-name.js': { nameSticker: (w) => Buffer.from(`${w}+exif`) },
       '../services/sound-stickers.js': { rememberSoundSticker() { throw new Error('use deps'); }, recallSoundSticker() { throw new Error('use deps'); }, askPhone() {}, quotedKey() {} },
       './sticker.js': { makeNoCropSticker: async (buf) => Buffer.from(`still:${buf}`) },
     },
@@ -78,7 +78,7 @@ test('save a voice note, then put it on a sticker, an image, or a silent video',
   assert.equal(h.relays[0].content.audioStickerMessage.audio.up, 'opus:audio:vn');
 
   await h.run({ imageMessage: { tag: 'pic' } });
-  assert.equal(h.relays[1].content.audioStickerMessage.sticker.up, 'still:image:pic');
+  assert.equal(h.relays[1].content.audioStickerMessage.sticker.up, 'still:image:pic+exif');
 
   await h.run({ videoMessage: { tag: 'gif', gifPlayback: true } });
   assert.equal(h.relays[2].content.audioStickerMessage.audio.up, 'opus:audio:vn');
@@ -130,9 +130,9 @@ test('crop / position / length / start options reach the video, image and sound'
   await g.run({ audioMessage: { tag: 'vn', ptt: true } }, ['8s']);
   assert.ok(g.calls.some(c => c[0] === 'opus' && c[1] === 8), 'saved sound is 8s long');
   await g.run({ imageMessage: { tag: 'pic', mimetype: 'image/png' } }, ['crop', '30%']);
-  assert.equal(g.relays[0].content.audioStickerMessage.sticker.up, 'crop{"x":0.3,"y":0.3,"zoom":1}.png:image:pic');
+  assert.equal(g.relays[0].content.audioStickerMessage.sticker.up, 'crop{"x":0.3,"y":0.3,"zoom":1}.png:image:pic+exif');
   await g.run({ imageMessage: { tag: 'pic' } }, []);
-  assert.equal(g.relays[1].content.audioStickerMessage.sticker.up, 'still:image:pic'); // default = whole image
+  assert.equal(g.relays[1].content.audioStickerMessage.sticker.up, 'still:image:pic+exif'); // default = whole image
 });
 
 test('parseOptions reads any mix of options', async () => {
@@ -192,7 +192,7 @@ test('WebP EXIF injection keeps a valid RIFF and sets the EXIF flag', async () =
   assert.equal(out.toString('latin1').split('EXIF').length - 1, 1); // old EXIF replaced
   assert.match(out.toString('utf8'), /"sticker-pack-name":"P"/);
   const simple = Buffer.from('RIFF\x10\x00\x00\x00WEBPVP8 \x04\x00\x00\x00abcd', 'latin1');
-  assert.equal(A.addWebpExif(simple, Buffer.from('e')), simple); // non-extended left alone
+  assert.equal(A.addWebpExif(simple, Buffer.from('e')), simple); // broken file left alone
 });
 
 
@@ -325,4 +325,13 @@ test('a saved sound is just a ⏳ that goes away once it is used', async () => {
   const f = await harness({ noReact: true });
   await f.run(audio);
   assert.deepEqual(f.replies, ['Saved']);
+});
+
+test("someone else's sticker is sent with our name, not theirs", async () => {
+  const h = await harness({ deps: { download: async (node, type) => (type === 'sticker' && node.gone ? Promise.reject(new Error('gone')) : Buffer.from(type === 'sticker' ? 'RIFF0000WEBPpic' : 'snd')) } });
+  await h.run({ audioMessage: { tag: 'vn' } });
+  await h.run({ stickerMessage: { url: 'theirs' } });
+  assert.equal(h.relays[0].content.audioStickerMessage.sticker.up, 'RIFF0000WEBPpic+exif');
+  await h.run({ stickerMessage: { url: 'theirs', gone: true } });
+  assert.equal(h.relays[1].content.audioStickerMessage.sticker.url, 'theirs', 'still sent when the file cannot be fetched');
 });

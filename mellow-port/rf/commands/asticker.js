@@ -20,9 +20,10 @@ import { downloadContentFromMessage, prepareWAMessageMedia, proto } from '@whisk
 import { reply, PREFIX, unwrapMessage } from '../lib/helpers.js';
 import {
   ensureAudioStickerProto, buildAudioSticker, runFfmpeg, toVoiceOpus, videoToAnimatedWebp, imageToCroppedWebp,
-  hasAudioStream, stickerExif, addWebpExif, soundStickerOf, STICKER_SECONDS, isNoStream,
+  hasAudioStream, soundStickerOf, STICKER_SECONDS, isNoStream,
 } from '../lib/audio-sticker.js';
 import { rememberSoundSticker, recallSoundSticker, askPhone, quotedKey } from '../services/sound-stickers.js';
+import { nameSticker } from '../lib/sticker-name.js';
 import { rows } from '../lib/menu-style.js';
 import { makeNoCropSticker } from './sticker.js';
 
@@ -33,11 +34,6 @@ try { ensureAudioStickerProto(proto); } catch { /* not running inside Mellow (te
 const MAX_INPUT_BYTES = 30 * 1024 * 1024;
 const SAVED_TTL_MS = 60 * 60 * 1000;
 const saved = new Map(); // sender → { opus, at, label }
-
-function packInfo() {
-  const [pack, author] = String(process.env.STICKER_PACKNAME || '').split(',').map(s => s.trim());
-  return { pack: pack || '𝐵𝑌 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺 V2', author: author || '𝑅𝛯𝐷 𝐹𝐿𝛥𝐺' };
-}
 
 /** "1:05", "65", "0:01:05" or "from 1:05" → seconds; null if not a time. */
 export function parseStart(args = []) {
@@ -167,11 +163,16 @@ async function sendSoundSticker(sock, chatId, webpOrNode, opus, deps) {
   ensureAudioStickerProto(deps.proto);
   const upload = sock.waUploadToServer;
   const { audioMessage } = await deps.prepareWAMessageMedia({ audio: opus, mimetype: 'audio/ogg; codecs=opus', ptt: true }, { upload });
-  let stickerMessage;
-  if (Buffer.isBuffer(webpOrNode)) {
-    ({ stickerMessage } = await deps.prepareWAMessageMedia({ sticker: webpOrNode }, { upload }));
+  let stickerMessage, webp = webpOrNode;
+  if (!Buffer.isBuffer(webp)) {
+    // Someone else's sticker: the name is inside the file, so it needs our own copy.
+    try { webp = await deps.download(webpOrNode, 'sticker'); }
+    catch (e) { console.warn('[RF-AST] could not rename that sticker:', e?.message || e); }
+  }
+  if (Buffer.isBuffer(webp) && (webp === webpOrNode || webp.toString('ascii', 8, 12) === 'WEBP')) {
+    ({ stickerMessage } = await deps.prepareWAMessageMedia({ sticker: nameSticker(webp) }, { upload }));
   } else {
-    // Re-use an existing sticker's upload; drop its reply context and any old sound.
+    // Couldn't get the file: re-use its upload; drop its reply context and any old sound.
     const { contextInfo, audioMessage: _oldSound, ...rest } = webpOrNode;
     stickerMessage = rest;
   }
@@ -330,8 +331,7 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
       if (!opus?.length) {
         return reply(sock, msg, `That video has no sound. Save one first: reply to an audio with *${p}asticker*.`);
       }
-      const { pack, author } = packInfo();
-      const webp = addWebpExif(await deps.videoToAnimatedWebp(buf, { seconds, start: videoStart || 0, crop }), stickerExif(pack, author));
+      const webp = await deps.videoToAnimatedWebp(buf, { seconds, start: videoStart || 0, crop });
       await sendSoundSticker(sock, chatId, webp, opus, deps);
       if (!ownSound) stopWaiting(sock, savedAudio);
       return;
