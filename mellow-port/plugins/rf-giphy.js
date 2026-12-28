@@ -19,6 +19,7 @@
 //   .gif sticker <query> [count] [from <start>]  → WhatsApp stickers (default 1, max 20)
 // `from` is 1-based: "from 21" starts at the 21st ranked result, so a second
 // request can move past the first 20 instead of re-sending the same batch.
+// Without it, results are picked at random from the top 100.
 //
 // Honest behavior: every download/conversion/send is checked. We backfill from
 // the rest of the result list until the asked-for count is met. If the pool runs
@@ -31,6 +32,7 @@ import fs from "fs/promises";
 import os from "os";
 import path from "path";
 import { StickerTypes } from "stickers-formatter";
+import { randomOrder } from "../rf/lib/random-order.js";
 
 const require = createRequire(import.meta.url);
 
@@ -39,6 +41,7 @@ const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 const GIF_DEFAULT = 1;
 const GIF_CAP = 10;
+const RANDOM_POOL = 100; // one API page
 const STICKER_DEFAULT = 1;
 const STICKER_CAP = 20;
 const DOWNLOAD_CAP = 12 * 1024 * 1024; // any larger and WhatsApp delivery gets flaky
@@ -451,11 +454,14 @@ export default {
       rest = rest.slice(1);
     }
     // Optional "from <n>" start point (1-based) — must come after the query.
+    // Without it, the picks are random.
     let from = 1;
+    let random = true;
     let badFrom = false;
     if (rest.length >= 2 && rest[rest.length - 2].toLowerCase() === "from") {
       if (/^\d{1,4}$/.test(rest[rest.length - 1])) {
         from = Math.max(1, parseInt(rest[rest.length - 1], 10) || 1);
+        random = false;
         rest.splice(-2, 2);
       } else {
         badFrom = true;
@@ -501,7 +507,7 @@ export default {
     const start = from - 1;
     // Fetch extra so download/conversion failures can be backfilled without
     // re-sending the previous batch. `from` itself never increases what is sent.
-    const searchLimit = stickerMode
+    const searchLimit = random ? RANDOM_POOL : stickerMode
       ? Math.min(want * 2 + 10, 60)
       : Math.min(want + 5, 30);
 
@@ -518,7 +524,7 @@ export default {
         }
         const relevant = stickerItems.filter((x) => scoreGiphyItem(x, query) > 0);
         if (relevant.length) {
-          items = relevant;
+          items = random ? randomOrder(relevant) : relevant;
           // If the sticker corpus only has a few real matches, top up from the
           // GIF results at the same offset so the count is still honest.
           if (items.length < want) {
@@ -527,7 +533,7 @@ export default {
               const seen = new Set(items.map((x) => x.id));
               const extra = gifItems.filter((x) => !seen.has(x.id) && scoreGiphyItem(x, query) > 0);
               if (extra.length) {
-                items = items.concat(extra);
+                items = items.concat(random ? randomOrder(extra) : extra);
                 usedGifFallback = true;
               }
             } catch (err) {
@@ -537,11 +543,12 @@ export default {
         } else {
           const gifItems = await giphySearch(query, false, searchLimit, start);
           const picked = chooseGiphyItems(query, stickerItems, gifItems);
-          items = picked.items;
+          items = random ? randomOrder(picked.items) : picked.items;
           usedGifFallback = picked.fallback;
         }
       } else {
         items = await giphySearch(query, false, searchLimit, start);
+        if (random) items = randomOrder(items);
       }
     } catch (err) {
       searchError = err;

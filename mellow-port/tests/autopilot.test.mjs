@@ -175,7 +175,6 @@ test('.nexus auto: on / every / quiet / orders / status / now', async () => {
   assert.match(sent.at(-1), /NEXUS autopilot\* — ON\n┣ Freedom: \*full\* · checks in every 2h · quiet 00:00–07:00/);
   await cmd(['off']);
   assert.equal(state.on, false);
-  assert.equal(mod.progressLine('get_news'), 'pulling the news');
 });
 
 

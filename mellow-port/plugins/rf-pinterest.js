@@ -18,6 +18,7 @@
 //   .p sticker <query> [count] [from <start>]  → send up to `count` stickers (default 10, max 50)
 // `from` is 1-based: "from 51" starts at the 51st ranked result, so a second
 // request can move past the first 50 instead of re-sending the same batch.
+// Without it, results are picked at random from the best matches.
 //
 // Sticker name/author come from STICKER_PACKNAME exactly like the stock .s
 // command (pack,author — missing author falls back to the stock default), so
@@ -26,6 +27,7 @@
 // the pool, while accepted images are converted with fit: contain (the WHOLE
 // picture, no cropping) so wide memes and tall-ish pictures stay intact.
 import { StickerTypes } from "stickers-formatter";
+import { randomOrder } from "../rf/lib/random-order.js";
 
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
@@ -33,6 +35,8 @@ const IMG_DEFAULT = 5;
 const IMG_CAP = 30;
 const STICKER_DEFAULT = 10;
 const STICKER_CAP = 50;
+const RANDOM_POOL = 120; // results to pick from
+const RANDOM_BEST = 80; // the most relevant of those come first
 const BATCH = 5; // sends per burst
 const BATCH_GAP_MS = 1200; // pause between bursts
 const DOWNLOAD_CAP = 8 * 1024 * 1024; // don't pull 50MB originals
@@ -391,11 +395,14 @@ export default {
       rest = rest.slice(1);
     }
     // Optional "from <n>" start point (1-based) — must come after the query.
+    // Without it, the picks are random.
     let from = 1;
+    let random = true;
     let badFrom = false;
     if (rest.length >= 2 && rest[rest.length - 2].toLowerCase() === "from") {
       if (/^\d{1,4}$/.test(rest[rest.length - 1])) {
         from = Math.max(1, parseInt(rest[rest.length - 1], 10) || 1);
+        random = false;
         rest.splice(-2, 2);
       } else {
         badFrom = true;
@@ -447,9 +454,10 @@ export default {
     // candidate without producing a sticker, so ask for ~6x the count + slack.
     // `from` shifts the whole window; it never increases what gets SENT.
     const offset = from - 1;
-    const overfetch = stickerMode
+    const needed = stickerMode
       ? Math.min(want * 6 + 20, 320)
       : Math.min(want + Math.ceil(want / 4) + 4, 80);
+    const overfetch = random ? Math.max(needed, RANDOM_POOL) : needed;
     let urls = [];
     // The official API has no offset cursor. For a deep start, go straight to
     // Pinterest's keyless web search, which pages by bookmark; otherwise a
@@ -501,6 +509,8 @@ export default {
         { quoted: msg },
       );
     }
+
+    if (random) urls = randomOrder(urls, Math.max(RANDOM_BEST, want * 4));
 
     let createSticker = null;
     let pack = "";

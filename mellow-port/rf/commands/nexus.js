@@ -12,6 +12,7 @@ import {
   recentMsgs, delConfig,
 } from '../db/queries.js';
 import { reply, PREFIX, getText, jidNum, groupMeta, ownerNumbers, senderPhoneJid, isOwnerMsg, resolvePhoneJid, unwrapMessage, downloadFromMsg, downloadQuoted, ownerJid, fmtDT } from '../lib/helpers.js';
+import { startProgressNote } from '../lib/progress-note.js';
 
 // WhatsApp renders "@2348012345678" as a real tag ONLY if the payload also carries
 // that person's jid in `mentions`. NEXUS writes plain @<number> in its text, so map
@@ -394,14 +395,14 @@ async function handleNexus(sock, msg, args, mellow) {
         }
       } catch (e) { console.error('[RF] nexus media fetch failed:', e.message); }
     }
-    // While it works: "typing…" in the chat, and after a while a short note
-    // saying what it's busy with (unless it already posted its own update).
-    const progressState = { tool: null, updated: false };
-    const progressMs = Math.max(5000, parseInt(process.env.NEXUS_PROGRESS_MS, 10) || 25000);
-    const progress = setTimeout(() => {
-      if (progressState.updated) return;
-      reply(sock, msg, `⚡ On it — ${progressLine(progressState.tool)}. Give me a moment.`).catch(() => {});
-    }, progressMs);
+    // While it works: "typing…" in the chat, and one short note if it's really slow.
+    const progressState = { updated: false, busy: 0, steps: 0 };
+    const progressMs = Math.max(5000, parseInt(process.env.NEXUS_PROGRESS_MS, 10) || 45000);
+    const progress = startProgressNote(progressState, {
+      waitMs: progressMs,
+      send: (note) => reply(sock, msg, note),
+      edit: (key, content) => sock.sendMessage(chatId, { ...content, edit: key }),
+    });
     const typing = () => { try { void sock.sendPresenceUpdate?.('composing', chatId)?.catch?.(() => {}); } catch { /* cosmetic */ } };
     typing();
     const typingTimer = setInterval(typing, 9000);
@@ -409,7 +410,7 @@ async function handleNexus(sock, msg, args, mellow) {
     try {
       ({ text: answer } = await askNexus(prompt, { sock, msg, mellow, chatId, isGroup: chatId.endsWith('@g.us'), mentions, speaker, image, userText: text, progress: progressState }));
     } finally {
-      clearTimeout(progress);
+      progress.stop();
       clearInterval(typingTimer);
       try { void sock.sendPresenceUpdate?.('paused', chatId)?.catch?.(() => {}); } catch { /* cosmetic */ }
     }
@@ -417,7 +418,9 @@ async function handleNexus(sock, msg, args, mellow) {
     // had nothing genuine to add, stay silent instead of sending a receipt.
     if (!answer) return;
     const out = `⚡ ${answer}`;
-    return reply(sock, msg, { text: out, mentions: await resolveMentions(sock, chatId, out, mentions) });
+    const final = { text: out, mentions: await resolveMentions(sock, chatId, out, mentions) };
+    if (await progress.finish(final)) return;
+    return reply(sock, msg, final);
   } catch (err) {
     console.error('[RF] nexus failed:', err);
     return reply(sock, msg, /^(?:⚡|🤖)/.test(String(err.message || ''))
@@ -508,17 +511,6 @@ export async function handleAutopilot(sock, msg, args = [], deps = {}) {
     '',
     `*${p}nexus auto on* · *off* · *now* · *freedom watch|free|full* · *every 2h* · *quiet 23-8* · *orders add <text>*`,
   ].join('\n'));
-}
-
-// What NEXUS is busy with, in plain words, for the "On it" note.
-const PROGRESS_WORDS = {
-  get_news: 'pulling the news', read_url: 'reading that page', web_lookup: 'looking it up',
-  get_airing_anime: 'checking AniList', search_history: 'digging through the chat', run_command: 'running it',
-  send_message: 'sending the messages', get_lyrics: 'getting the lyrics', group_members: 'checking the group',
-  get_group_activity: 'checking who\'s been active', schedule_action: 'setting that up', open_viewonce: 'opening it',
-};
-export function progressLine(tool) {
-  return PROGRESS_WORDS[tool] || 'this one\'s a big one';
 }
 
 export const commands = [

@@ -976,7 +976,10 @@ const TOOLS = [
           }
           const entry = await record(jid, content);
           try {
-            return await origSend.call(sockRef, jid, content, ...rest);
+            const sent = await origSend.call(sockRef, jid, content, ...rest);
+            // He can see it working — no "still working" note needed.
+            if (ctx.progress && jid === ctx.chatId && !content?.react) ctx.progress.updated = true;
+            return sent;
           } catch (e) {
             // Record optimistically so fire-and-forget sends are still seen;
             // undo it when the send actually failed.
@@ -1418,7 +1421,7 @@ const TOOLS = [
       if (ctx.updatesSent > 2) return { error: "that's enough updates — finish the job and give your final answer" };
       try { await ctx.sock.sendMessage(ctx.chatId, { text: `⚡ ${line}` }, ctx.msg ? { quoted: ctx.msg } : undefined); }
       catch (e) { return { error: `couldn't post the update: ${e.message}` }; }
-      if (ctx.progress) ctx.progress.updated = true; // he's been told — skip the generic "On it"
+      if (ctx.progress) ctx.progress.updated = true; // he's been told — skip the generic note
       return { ok: true, posted: true };
     },
   },
@@ -1518,8 +1521,8 @@ const KEY_COMMAND_HINTS = new Map([
   ['ytv', 'ytv — a YouTube VIDEO by NAME or link ("ytv あぶく", "ytv burna boy last last official video"): searches YouTube, sends a details card + the video. Use this for ANY "video of a song / music video / send me the video" ask — never play (audio only) for a video ask'],
   ['sticker', 'sticker — make a sticker from the REPLIED image/video (needs one attached — for keyword stickers use "p sticker <keyword> <count>")'],
   ['nsticker', 'nsticker / "n sticker" — make a NO-CROP sticker from the REPLIED image/video/sticker: keeps the whole frame and pads the 512x512 canvas instead of cutting it'],
-  ['p', 'p — Pinterest by keyword, NO attachment needed: "p jjba" sends pictures, "p sticker jjba 20" makes 20 jjba STICKERS; add "from 51" to start at result #51'],
-  ['gif', 'gif — Giphy by keyword, NO attachment needed: "gif cat" sends an autoplaying GIF, "gif sticker cat 5" makes 5 cat STICKERS; add "from 21" to start at result #21'],
+  ['p', 'p — Pinterest by keyword, NO attachment needed: "p jjba" sends pictures, "p sticker jjba 20" makes 20 jjba STICKERS; picks are random by default; add "from 51" ONLY if he names a starting number'],
+  ['gif', 'gif — Giphy by keyword, NO attachment needed: "gif cat" sends an autoplaying GIF, "gif sticker cat 5" makes 5 cat STICKERS; picks are random by default; add "from 21" ONLY if he names a starting number'],
   ['block', 'block <number / reply / @mention> — block that person at the account level; works in ANY chat, DMs included'],
   ['callblock', 'callblock <number / reply / @mention> — auto-END that person\'s calls (they can still text). "callblock" alone in someone\'s DM = them; "callblock group" = group calls in this group; "callblock all on/off" = decline every call (do-not-disturb); "callblock list"; "callblock off <n>". Use it for "stop X from calling me" (block is only for "block X" entirely)'],
   ['unblock', 'unblock <number / reply / @mention> — lift a block; works in ANY chat, DMs included'],
@@ -1744,8 +1747,11 @@ async function runToolCalls(calls, actions, ctx, cache) {
       if (PARALLEL_SAFE_TOOLS.has(call.name)) return prev;
       if (!prev.error) return { error: 'you already did exactly this earlier in this turn and it worked — do not repeat it' };
     }
-    if (ctx?.progress) ctx.progress.tool = call.name;
-    const result = await callTool(call.name, call.args, actions, ctx);
+    const p = ctx?.progress;
+    if (p) { p.busy = (p.busy || 0) + 1; p.steps = (p.steps || 0) + 1; }
+    let result;
+    try { result = await callTool(call.name, call.args, actions, ctx); }
+    finally { if (p) p.busy--; }
     cache.set(key, result || {});
     return result;
   };

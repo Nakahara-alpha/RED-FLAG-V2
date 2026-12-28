@@ -19,8 +19,8 @@ hit this every time.
 - More room for big jobs: **12 rounds** (`NEXUS_ROUNDS`, 4-20) inside a **4-minute
   turn budget** (`NEXUS_TURN_BUDGET_MS`). At 75% of the budget the next round is the
   final one, with a note to tell you what got done and what's left.
-- After **25 s** (`NEXUS_PROGRESS_MS`) it replies "⚡ On it — this one's a big one.
-  Give me a moment." so a long job doesn't look dead.
+- After **45 s** (`NEXUS_PROGRESS_MS`) with nothing in the chat yet it says "⚡ Still
+  working on it." If the answer is ready within 20 s of that, the note is edited into it.
 
 Tests: `tests/nexus-loop.test.mjs` loads the real `rf/services/nexus.js` with a
 scripted Claude. It checks the final round (tools kept, tool_choice none, Opus
