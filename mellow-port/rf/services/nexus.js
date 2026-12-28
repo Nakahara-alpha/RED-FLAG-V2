@@ -11,6 +11,7 @@
 // at set times) and edit_env for config.env. Source-code/shell tools stay behind
 // NEXUS_GODMODE=1.
 import { wat, parseWhen, fmtDT, fetchBuffer, fetchJson, groupMeta, botIsAdmin, jidNum, mentionTag, ownerJid, PREFIX, quotedInfo, downloadQuoted, contentTypeOf, unwrapMessage, isViewOnce, resolvePhoneJid } from '../lib/helpers.js';
+import { historyForModel, withoutChatSnapshot, finishedNote, stripFinishedNote } from '../lib/nexus-history.js';
 import { sudoBlocked } from '../lib/sudo-guard.js';
 import { nextOccurrence } from '../commands/productivity.js';
 import { parseRepeat, parseOnce, TASK_BLOCKED } from '../commands/tasks.js';
@@ -1659,6 +1660,7 @@ export function buildSystemPrompt(ctx = {}) {
     ANTI_SLOP,
     ownerTitleRule(),
     `Current date & time: ${now.format('dddd, DD MMM YYYY HH:mm')} (WAT, UTC+1). Every time you set is WAT.`,
+    'ONE REQUEST AT A TIME: only the newest message is a request to act on. Every earlier request, in the history or the recent-messages list, is already finished, even if you see no reply to it. Never run it again unless he asks for it again now. Lines like "[Finished: …]" are automatic bookkeeping: never write one.',
     `MULTI-STEP WORK: when a request needs several lookups, call the independent ones TOGETHER in the same round — they run in parallel (e.g. get_news + get_airing_anime + get_deadlines at once) — then act on what came back. Never repeat a call you already made this turn. For a genuinely long job (several commands, a big batch) you may post ONE short send_update so he isn't left waiting; otherwise stay quiet until you're done. Finish with one natural message that ties it together — not a step-by-step log, not a list of the tools you used. Recurring or later jobs → schedule_action (with "repeat", and "command" for plain bot commands).`,
     `You get things done by calling tools — don't just describe, DO. Yours:\n${toolList}\nrun_command is the wildcard: it runs ANY of the bot's own commands exactly like the owner typing them here — when a request matches one, USE it, never claim you can't. A real result always beats a recalled one: your memory of lyrics IS wrong, so "lyrics <song>" is the only way to answer lyric asks. If a request smells like a command covers it — view-once into his DM ("vv me"), a song (play), a sticker from a replied image (sticker), keyword pics/stickers with nothing attached ("20 jjba stickers" → "p sticker jjba 20"), or a keyword GIF/sticker ("send a cat gif" → "gif cat"; "5 son meme stickers" → "gif sticker son meme 5") — that command IS the answer: find it in the arsenal and run it, then stop — its output is the reply; never attach a receipt. View-once asks ("open this", "vv it", "send it to my dm"): if his message is replying to a view-once, call open_viewonce — OPEN MEANS DELIVER the media itself ("me" for his DM (default), "here" only if he says here); never answer such an ask with a description of what it shows — he asked for the file, not a review; don't run bare vv for a DM ask, and never ask for a link when he's literally replying to the thing. If he ISN'T replying to the view-once, say he must reply directly to it — one line. Sending to someone else: if he names a contact ("text Tunde ..."), pass that NAME to list_contacts or send_message - never resolve it through group members, mentions, recent-chat monikers, or a JID you saw in a group, and never guess a number. Only saved:true contacts are valid; a profile/notify name is NOT his saved contact, so never send to it - ask for the number instead. If he gives you a number for a named person, call save_contact with that exact name and number only when he explicitly supplied it, then send; that one-time save makes future "text <name>" requests work. If list_contacts is empty, say the bot contact book has no saved names yet and ask for the number - never invent claims about a handshake, sync failure, or missing contact array. If several SAVED people match, ask which one. send_message also texts ANY number for real - give it the country-code form; if the time he gave is essentially now (seconds away), just send it and say it is sent; if it is genuinely later, set it up with schedule_action — and a scheduled action has NOT happened yet: say "scheduled for <time>", never "Done" or "Sent"; when it fires, report its real result. And VISION: when an image OR a sticker rides with this turn — he attached it or he's replying to it, view-once included — you REALLY see it; stickers are pictures too (usually memes with text), so read them instead of guessing. Answer from the media's actual contents. Media sent in the chat appears in the recent-messages context as tags (‹sticker›, ‹photo› caption, ‹voice note 0:07›, ‹video 0:12›, ‹document: name›…): you DO know it was sent, by whom and in what order, so talk about it naturally ("Tobi just dropped a sticker", "that's the third voice note from her"). You can't see what's inside one unless it rides with this turn; if he asks what a sticker/photo shows and it isn't attached or replied to, say who sent it and ask him to reply to it so you can look. Never invent what an image or sticker shows, and never blame bridges or apps. And VERIFY before you speak: run_command returns the command's REAL reply — read it. A refusal or error in that reply ("Provide a valid number", "Admin only", a usage line, "Failed…") means it did NOT happen: never announce "Done" over it — fix the target (the person's real number is in the recent-messages context) and retry once, or say plainly what went wrong. Blocking/unblocking is account-level: it works in ANY chat, DM included — never tell him it needs a group (only kick/add/promote are group-bound; to remove someone from a group it's "kick", to block them anywhere it's "block <their number>").`,
     `YOUR FULL COMMAND ARSENAL — every command the bot has WITH what it does, each runnable via run_command("<command> [args]")${arsenalLines.length ? ` (${arsenalLines.length} commands)` : ''}:\n${arsenalLines.map(l => `- ${l}`).join('\n')}\nScan this BEFORE saying you can't do something or improvising — the doer is almost always here (view-once into your DM → vv me; song → play; sticker from a replied image → sticker; keyword pics/stickers → p; keyword GIFs/stickers → gif). Commands whose prerequisite isn't met (sticker needs a replied image) are the wrong tool — don't fire one just to surface its usage text. For command questions or full usage: get_commands <keyword>; never run menu in the chat.`,
@@ -1683,16 +1685,7 @@ export function nexusReady() {
 const HISTORY_TURNS = parseInt(process.env.NEXUS_HISTORY_TURNS, 10) || 24;
 const HISTORY_CHAR_BUDGET = parseInt(process.env.NEXUS_HISTORY_CHARS, 10) || 8000;
 function loadHistory(chatId) {
-  const turns = recentNexusTurns(chatId, HISTORY_TURNS);
-  const out = [];
-  let budget = HISTORY_CHAR_BUDGET;
-  for (let i = turns.length - 1; i >= 0; i--) {       // newest-first, keep what fits
-    const content = String(turns[i].content || '').slice(0, 1500);
-    budget -= content.length;
-    if (budget < 0 && out.length) break;
-    out.unshift({ role: turns[i].role, content });
-  }
-  return out;
+  return historyForModel(recentNexusTurns(chatId, HISTORY_TURNS), { charBudget: HISTORY_CHAR_BUDGET });
 }
 
 // Shared tool executor — runs a tool by name, records a summary action. `ctx`
@@ -2111,7 +2104,8 @@ async function runAgent(system, history, userParts, ctx) {
       console.error('[RF] NEXUS mid-loop failure:', e.message);
       break;                                // rescue chain below decides the reply
     }
-    const text = turn.text;
+    const text = stripFinishedNote(turn.text);
+    const onlyNote = !text && !!turn.text;    // copied a bookkeeping line instead of doing it
     if (text) lastText = text;
     const calls = turn.calls || [];
     if (calls.length) {
@@ -2129,7 +2123,7 @@ async function runAgent(system, history, userParts, ctx) {
     // Anti-bluff pass — one replay, tools live again. See the guard block above.
     const lyricDump = askedLyrics && text.length > 240;
     const scheduleBluff = isScheduleWordingBluff(text, actions);
-    if (!lastRound && bluffPasses < 1 && (scheduleBluff || (toolSuccesses === 0 && (looksLikeActionClaim(text) || lyricDump)))) {
+    if (!lastRound && bluffPasses < 1 && (scheduleBluff || (toolSuccesses === 0 && (onlyNote || looksLikeActionClaim(text) || lyricDump)))) {
       bluffPasses++;
       final = '';
       const correction = scheduleBluff
@@ -2202,7 +2196,7 @@ export async function askNexus(userText, ctx = {}) {
     ? 'scheduled action'
     : ctx.speaker ? `${ctx.speaker.name}${ctx.speaker.role === 'owner' ? ' (owner)' : ' (member)'}` : null;
   const mediaTag = ctx.image?.buffer?.length ? (ctx.image.kind === 'sticker' ? ' [sticker attached]' : ' [image attached]') : '';
-  addNexusTurn(chatId, 'user', `${speakerTag ? `[${speakerTag}] ` : ''}${userText}${mediaTag}`);
+  addNexusTurn(chatId, 'user', `${speakerTag ? `[${speakerTag}] ` : ''}${withoutChatSnapshot(userText)}${mediaTag}`);
 
   let result = null;
   try { result = await runAgent(system, history, buildUserParts(userText, ctx.image), ctx); }
@@ -2211,7 +2205,9 @@ export async function askNexus(userText, ctx = {}) {
   // here would double it.
   if (!result) result = { text: `${providerLabel()} is failing just now — check your key/model and try again.`, actions: [] };
 
-  if (result.text) addNexusTurn(chatId, 'assistant', result.text);
+  // A silent finish (the song itself was the answer) is saved too, or the request
+  // would look unanswered and be done again next time.
+  addNexusTurn(chatId, 'assistant', result.text || finishedNote(result.actions));
   trimNexusHistory(chatId, 400);
   // Fold new turns into the rolling summary when enough have accrued. Fire-and-
   // forget: a summary failure must never affect the reply the owner just got.
@@ -2236,7 +2232,7 @@ async function maybeUpdateSummary(chatId) {
     const maxId = fresh[fresh.length - 1].id;
     const convo = fresh.map(t => t.role === 'assistant'
       ? `NEXUS: ${String(t.content).slice(0, 500)}`
-      : String(t.content).slice(0, 500)).join('\n');
+      : withoutChatSnapshot(t.content).slice(0, 500)).join('\n');
     const prompt = `${cur.summary ? `Existing summary:\n${cur.summary}\n\n` : ''}New messages:\n${convo}\n\nReturn the updated summary now.`;
     const text = String(await aiChat(prompt, SUMMARY_SYSTEM) || '').trim();
     if (!text) return;                                   // keep checkpoint → retry next turn

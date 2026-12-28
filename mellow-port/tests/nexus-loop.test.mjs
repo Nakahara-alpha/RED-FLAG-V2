@@ -201,3 +201,24 @@ test('owner title: a final reply that drops the styling gets it back', async () 
   const out = await mod.askNexus('hi', { chatId: 'c@s.whatsapp.net', speaker: { role: 'owner', name: 'me', jid: 'owner@s.whatsapp.net' } });
   assert.match(out.text, /supreme 𝑅𝛯𝐷 𝐹𝐿𝛥𝐺/);
 });
+
+test('a request answered by a song is not done again with the next request', async () => {
+  const rows = [], seen = [];
+  const claudeComplete = async (messages) => {
+    const plainMessages = JSON.parse(JSON.stringify(messages));
+    if (plainMessages.at(-1).content[0].type === 'text') seen.push(plainMessages);
+    const last = plainMessages.at(-1).content[0];
+    return last.type === 'text' ? { content: [{ type: 'tool_use', id: 't', name: 'get_commands', input: {} }] } : { content: [] };
+  };
+  const { mod } = await loadNexus({ claudeComplete, queriesOver: {
+    addNexusTurn: (_c, role, content) => { rows.push({ role, content }); }, recentNexusTurns: () => rows.slice(),
+  } });
+  const snap = '[Recent messages in this chat, oldest first:\nOwner: hi\n]\n\n';
+  await mod.askNexus(`${snap}play versatile`, { chatId: 'c@s.whatsapp.net' });
+  assert.deepEqual(rows.map((r) => r.role), ['user', 'assistant']);
+  assert.equal(rows[0].content, 'play versatile');
+  await mod.askNexus(`${snap}mirage lyrics`, { chatId: 'c@s.whatsapp.net' });
+  const second = seen.at(-1);
+  assert.deepEqual(second.map((m) => m.role), ['user', 'assistant', 'user'], 'the old request is closed before the new one');
+  assert.match(second.at(-1).content[0].text, /Recent messages[\s\S]*mirage lyrics$/, 'the live request still carries the chat');
+});
