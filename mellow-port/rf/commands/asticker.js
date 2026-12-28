@@ -120,11 +120,13 @@ function stopWaiting(sock, entry) {
   clearTimeout(w.timer);
   Promise.resolve().then(() => react(sock, w, '')).catch(() => {});
 }
-async function keepSound(sock, msg, chatId, key, entry) {
+async function keepSound(sock, msg, chatId, key, entry, mellow) {
   stopWaiting(sock, saved.get(key));
   saved.set(key, entry);
   const w = { chatId, msgKey: msg.key };
-  try { await react(sock, w, '⏳'); } catch { return reply(sock, msg, 'Saved'); }
+  // Mellow marks every command and unmarks it at the end; ours has to outlive that.
+  if (mellow.commandReaction) await Promise.race([mellow.commandReaction, new Promise((r) => setTimeout(r, 3000))]);
+  try { await react(sock, w, '⏳'); mellow.keepReaction = true; } catch { return reply(sock, msg, 'Saved'); }
   entry.waiting = w;
   w.timer = setTimeout(() => stopWaiting(sock, entry), SAVED_TTL_MS);
   w.timer.unref?.();
@@ -261,7 +263,7 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
       const buf = await deps.download(grabVideo, 'video');
       const opus = await opusFrom(buf, extOf(grabVideo.mimetype, 'mp4'), soundStart, seconds, deps);
       if (!opus?.length) throw new Error('that video has no sound');
-      return await keepSound(sock, msg, chatId, key, { opus, at: Date.now(), label: `from a video${soundStart ? ` at ${fmtTime(soundStart)}` : ''}` });
+      return await keepSound(sock, msg, chatId, key, { opus, at: Date.now(), label: `from a video${soundStart ? ` at ${fmtTime(soundStart)}` : ''}` }, mellow);
     } catch (err) {
       return reply(sock, msg, `Couldn't take that video's sound: ${err?.message || 'unknown error'}`);
     }
@@ -288,7 +290,7 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
       const opus = await deps.download(sound.audioMessage, 'audio');
       if (!opus?.length) throw new Error('the sound came back empty');
       if (isGrab) {
-        return await keepSound(sock, msg, chatId, key, { opus, at: Date.now(), label: 'from a sound sticker' });
+        return await keepSound(sock, msg, chatId, key, { opus, at: Date.now(), label: 'from a sound sticker' }, mellow);
       }
       if (sub === 'mp3' || args.some(a => /^mp3$/i.test(a))) {
         const mp3 = await deps.runFfmpeg(opus, ['-vn', '-c:a', 'libmp3lame', '-b:a', '128k', '-f', 'mp3'], 'ogg', 'mp3');
@@ -309,7 +311,7 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
       const opus = await opusFrom(buf, extOf(q.audioMessage.mimetype, 'ogg'), soundStart, seconds, deps);
       if (!opus?.length) throw new Error('no sound came out of that audio');
       const label = `${q.audioMessage.ptt ? 'voice note' : 'audio'}${soundStart ? ` from ${fmtTime(soundStart)}` : ''}`;
-      return await keepSound(sock, msg, chatId, key, { opus, at: Date.now(), label });
+      return await keepSound(sock, msg, chatId, key, { opus, at: Date.now(), label }, mellow);
     }
 
     const video = q.videoMessage || q.ptvMessage; // ptv = round video note

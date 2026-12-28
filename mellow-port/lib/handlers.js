@@ -195,6 +195,7 @@ const handleSingleMessage = async (sock, msg, type) => {
       processedCommandIds.delete(processedCommandIds.values().next().value);
     }
     const reaction = Promise.resolve().then(() => reactToMessage(sock, msg, reactEmoji)).catch(() => {});
+    mellow.commandReaction = reaction;
     try {
       await command.execute(sock, msg, args, mellow);
     } catch (error) {
@@ -219,7 +220,9 @@ const handleSingleMessage = async (sock, msg, type) => {
         });
       }
     } finally {
-      void reaction.then(() => clearReact(sock, msg)).catch(() => {});
+      // A command that leaves its own reaction on the message (.asticker's ⏳) sets
+      // keepReaction; clearing would remove that one, as there's only one per person.
+      void reaction.then(() => { if (!mellow.keepReaction) return clearReact(sock, msg); }).catch(() => {});
     }
   }
 };

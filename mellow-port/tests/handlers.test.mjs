@@ -94,3 +94,16 @@ test('while WhatsApp still tags everything "offline", live messages from anyone 
   assert.deepEqual(h.executed, ['live-member', 'live-owner']);          // the backlog from an hour ago stays history
 });
 
+
+test('the command mark is cleared when done, unless the command left its own reaction', async () => {
+  const log = [];
+  const h = await harness({
+    react: async (_s, m, e) => { log.push(`${e}:${m.key.id}`); }, clear: async (_s, m) => { log.push(`clear:${m.key.id}`); },
+    execute: async (_s, m, _a, mellow) => { await mellow.commandReaction; if (m.key.id === 'waits') { log.push('own:waits'); mellow.keepReaction = true; } },
+  });
+  await h.run([message('normal'), message('waits')]);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(log.filter((l) => l.endsWith('normal')).length, 2);
+  assert.ok(log.includes('clear:normal') && !log.includes('clear:waits'));
+  assert.equal(log.filter((l) => l.endsWith(':waits')).at(-1), 'own:waits');
+});
