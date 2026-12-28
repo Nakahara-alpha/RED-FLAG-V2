@@ -11,7 +11,7 @@
 // at set times) and edit_env for config.env. Source-code/shell tools stay behind
 // NEXUS_GODMODE=1.
 import { wat, parseWhen, fmtDT, fetchBuffer, fetchJson, groupMeta, botIsAdmin, jidNum, mentionTag, ownerJid, PREFIX, quotedInfo, downloadQuoted, contentTypeOf, unwrapMessage, isViewOnce, resolvePhoneJid } from '../lib/helpers.js';
-import { historyForModel, withoutChatSnapshot, finishedNote, stripFinishedNote } from '../lib/nexus-history.js';
+import { historyForModel, withoutChatSnapshot, finishedNote, stripFinishedNote, repeatsPosted } from '../lib/nexus-history.js';
 import { sudoBlocked } from '../lib/sudo-guard.js';
 import { nextOccurrence } from '../commands/productivity.js';
 import { parseRepeat, parseOnce, TASK_BLOCKED } from '../commands/tasks.js';
@@ -980,6 +980,7 @@ const TOOLS = [
             const sent = await origSend.call(sockRef, jid, content, ...rest);
             // He can see it working — no "still working" note needed.
             if (ctx.progress && jid === ctx.chatId && !content?.react) ctx.progress.updated = true;
+            if (jid === ctx.chatId && (content?.text || content?.caption)) (ctx.posted ??= []).push(String(content.text || content.caption));
             return sent;
           } catch (e) {
             // Record optimistically so fire-and-forget sends are still seen;
@@ -2157,7 +2158,7 @@ async function runAgent(system, history, userParts, ctx) {
   // A command already put its real output in the chat. A mechanical receipt
   // ("Done", "Sent 20 stickers", "ran X — the command replied…") is pure noise;
   // drop it so the caller can stay silent. A genuine reaction survives.
-  if (outputDelivered && looksLikeToolReceipt(final)) final = '';
+  if (outputDelivered && (looksLikeToolReceipt(final) || repeatsPosted(final, ctx?.posted))) final = '';
   // Last pass: no "Bro, ..." / "Bro. ..." opener tic. Keep mid-sentence uses.
   const withoutBroOpeners = stripBroOpeners(final);
   if (withoutBroOpeners) final = withoutBroOpeners;

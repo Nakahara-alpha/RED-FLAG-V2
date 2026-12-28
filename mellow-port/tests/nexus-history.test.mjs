@@ -35,3 +35,13 @@ test('the note names what was done and never reaches the chat', () => {
   assert.equal(H.stripFinishedNote(`${note}\nHere you go`), 'Here you go');
   assert.equal(H.stripFinishedNote('Finished it.'), 'Finished it.');
 });
+
+test('pasting what a command already posted is dropped; real comments stay', () => {
+  const lyrics = `*Mirage* by Creepy Nuts\n\n${'line of the song goes here, yeah\n'.repeat(12)}the very last line of it all, tonight`;
+  assert.equal(H.repeatsPosted(lyrics.replace(/\*/g, ''), [lyrics]), true);
+  assert.equal(H.repeatsPosted(lyrics.slice(0, 200), [lyrics]), true);
+  assert.equal(H.repeatsPosted(`${lyrics}\n\nThis one is about a married man slipping, and he knows it.`, [lyrics]), false);
+  assert.equal(H.repeatsPosted('Mirage by Creepy Nuts, good pick.', [lyrics]), false);
+  assert.equal(H.repeatsPosted(lyrics, []), false);
+  assert.equal(H.repeatsPosted(lyrics, undefined), false);
+});

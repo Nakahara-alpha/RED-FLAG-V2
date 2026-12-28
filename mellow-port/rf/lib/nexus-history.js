@@ -45,3 +45,11 @@ export function historyForModel(turns, { charBudget = 8000, perTurn = 1500 } = {
   });
   return out;
 }
+
+/** True when a reply just pastes text a command already put in the chat (e.g. the lyrics again). */
+export function repeatsPosted(reply, posted = []) {
+  const plain = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const text = plain(reply);
+  if (text.length < 60) return false;               // a short comment may quote a word or two
+  return posted.some((p) => { const t = plain(p); return t.includes(text.slice(0, 60)) && t.includes(text.slice(-30)); });
+}
