@@ -137,6 +137,54 @@ test('real: join plays one after the other, across formats, and leaves no temp f
   assert.ok(fs.readdirSync(os.tmpdir()).filter((f) => /^rf-(edit|ast)-.*\./.test(f)).length <= before);
 });
 
+test('every style and everyday name is understood, and mixes with a cut', () => {
+  for (const n of Object.keys(E.STYLES)) { const e = parse(`0:01 0:03 ${n}`); assert.ok(!e.error && E.hasEffect(e) && e.start === 1, `${n}: ${e.error}`); }
+  const same = (a, b) => assert.deepEqual(parse(a), parse(b), `${a} = ${b}`);
+  same('super slowed', 'superslowed'); same('sped up', 'spedup'); same('speed up', 'spedup'); same('lo-fi', 'lofi'); same('8 bit', '8bit'); same('under water', 'underwater');
+  same('next room', 'nextroom'); same('remove vocals', 'karaoke'); same('no vocals', 'karaoke'); same('instrumental', 'karaoke'); same('demon voice', 'demon'); same('slowed + reverb', 'slowed reverb');
+  assert.equal(parse('out 0:01 0:02 no vocals').remove, true);
+  assert.equal(parse('constructor').error !== undefined, true);
+});
+
+test('real: every style gives sound of the right length, audible and not crackling', real, async () => {
+  const st = path.join(dir, 'st.mp3');
+  if (!fs.existsSync(st)) ff('-f', 'lavfi', '-i', 'aevalsrc=0.3*sin(2*PI*440*t)+0.2*sin(2*PI*80*t)+0.2*sin(2*PI*1500*t)|0.3*sin(2*PI*440*t)+0.2*sin(2*PI*80*t)+0.2*sin(2*PI*2100*t):s=44100:d=4', '-c:a', 'libmp3lame', st);
+  const names = Object.keys(E.STYLES);
+  for (let i = 0; i < names.length; i += 4) await Promise.all(names.slice(i, i + 4).map(async (n) => {
+    const o = await edit(n, fs.readFileSync(st));
+    near(o.seconds, 4 / E.STYLES[n].rate || 4, 1.2, `${n} length`);
+    const peak = Math.max(...[0.5, 1, 1.5, 2, 2.5].map(o.peak));
+    assert.ok(peak > 5000, `${n} audible: ${peak}`);
+  }));
+});
+
+test('real: karaoke removes the middle, keeps the sides, and works on one speaker; mono is refused', real, async () => {
+  const f = path.join(dir, 'k.mp3');
+  // voice = 440 in both sides; guitar = 1500 only on the left
+  ff('-f', 'lavfi', '-i', 'aevalsrc=0.4*sin(2*PI*440*t)+0.2*sin(2*PI*1500*t)|0.4*sin(2*PI*440*t):s=44100:d=3', '-c:a', 'libmp3lame', '-b:a', '192k', f);
+  const o = await edit('karaoke', fs.readFileSync(f)); // look() mixes to mono, like a phone speaker
+  near(o.hz(1), 1500, 40, 'only the guitar is left');
+  await assert.rejects(edit('karaoke', mp3()), /mono/);
+});
+
+test('real: reverse plays backwards; chipmunk and deep move the pitch', real, async () => {
+  const [r, up, down] = await Promise.all([edit('reverse'), edit('chipmunk'), edit('deep')]);
+  near(r.hz(0.5), 1760, 25, 'last tone first'); near(r.hz(5.5), 440, 20, 'first tone last');
+  near(up.hz(0.5), 440 * 2 ** (7 / 12), 20, 'chipmunk'); near(down.hz(0.5), 440 * 2 ** (-4 / 12), 15, 'deep');
+});
+
+test('menus: every style shown works, every style is shown, lines fit a phone', async () => {
+  const h = await harness();
+  await h.run('audio', '', VN()); await h.run('cut', '', VN());
+  const [audio, cut] = h.replies;
+  const shown = audio.split('\n').filter((l) => l.startsWith('> ')).flatMap((l) => l.slice(2).split(' · '));
+  for (const s of shown) assert.ok(!parse(s).error && E.hasEffect(parse(s)), `"${s}" works`);
+  const flat = shown.map((s) => JSON.stringify(parse(s)));
+  for (const n of Object.keys(E.STYLES)) assert.ok(flat.includes(JSON.stringify(parse(n))), `${n} is in the menu`);
+  for (const [, line] of `${audio}\n${cut}`.matchAll(/`\.(?:audio|cut) ([^`]+)`/g)) assert.ok(!parse(line).error, line);
+  for (const l of audio.split('\n')) assert.ok(l.length <= 36, `too long: ${l}`);
+});
+
 // ── the commands ──
 async function harness(over = {}) {
   const replies = [], sent = [], edits = [], joins = [];
@@ -175,8 +223,8 @@ test('.cut edits the replied voice note, song file or video', async () => {
 
 test('.cut / .audio explain themselves instead of failing silently', async () => {
   const h = await harness();
-  await h.run('cut', '', VN()); assert.match(h.replies.at(-1), /cut 0:30 1:15/);
-  await h.run('audio', '', VN()); assert.match(h.replies.at(-1), /slowed reverb/);
+  await h.run('cut', '', VN()); assert.match(h.replies.at(-1), /CUT AUDIO/);
+  await h.run('audio', '', VN()); assert.match(h.replies.at(-1), /AUDIO STUDIO/);
   await h.run('cut', '0:10 0:20'); assert.match(h.replies.at(-1), /Reply to a voice note, song or video with \*\.cut 0:10 0:20\*/);
   await h.run('cut', '0:10 0:20', { documentMessage: { mimetype: 'application/pdf' } }); assert.match(h.replies.at(-1), /Reply to a voice note/);
   await h.run('cut', '0:20 0:10', VN()); assert.match(h.replies.at(-1), /has to come after/);

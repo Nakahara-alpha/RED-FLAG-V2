@@ -92,7 +92,7 @@ test('"saved" overrides a video\'s own sound; a start time trims first', async (
 test('helpful replies for no reply, silent video without saved sound, clear/status, and errors', async () => {
   const h = await harness({ audible: false, deps: { download: async () => { throw new Error('that file is too big (max 30 MB)'); } } });
   await h.run(undefined);
-  assert.match(h.replies[0], /Sound stickers/);
+  assert.match(h.replies[0], /SOUND STICKERS/);
   await h.run({ videoMessage: {} });
   assert.match(h.replies[1], /too big/);
   const g = await harness({ audible: false });

@@ -150,6 +150,49 @@ async function sendSoundSticker(sock, chatId, webpOrNode, opus, deps) {
   return sock.relayMessage(chatId, buildAudioSticker(deps.proto, stickerMessage, audioMessage), {});
 }
 
+export const stickerHelp = (p) => [
+  '╭━━〔 🔊 *SOUND STICKERS* 〕━━╮',
+  '┃ Stickers that play a sound',
+  '╰━━━━━━━━━━━━━━━━━━╯',
+  '',
+  '🎬 *FROM A VIDEO*',
+  `Reply to it with \`${p}asticker\``,
+  '',
+  '🎵 *YOUR OWN SOUND*',
+  `1. Reply to a voice note or song with \`${p}asticker\``,
+  `2. Reply to a sticker, image or video with \`${p}asticker\``,
+  '> a video keeps its own sound unless you add *saved*',
+  '',
+  '━━━ *OPTIONS* ━━━',
+  '',
+  '✂️ *CROP*',
+  '> *crop* · fills the square',
+  '> *crop left* · right · top · bottom',
+  '> *crop bottom left* · one corner',
+  '> *crop 30% 80%* · exact spot (across, down)',
+  '> *2x* · *3x* · zoom in',
+  '> *fit* · whole picture (normal)',
+  '',
+  '⏱️ *TIME*',
+  '> *1:05* · start at 1:05',
+  '> *video 0:12* · start only the picture there',
+  '> *sound 1:05* · start only the sound there',
+  `> *8s* · length, up to ${STICKER_SECONDS}s`,
+  '',
+  '🔁 *REPLY TO A SOUND STICKER*',
+  `\`${p}asticker audio\``,
+  '> sends you its sound (add *mp3* for a file)',
+  `\`${p}asticker mute\``,
+  '> same sticker, no sound',
+  `\`${p}asticker grab\``,
+  '> saves its sound for your next sticker (works on videos too)',
+  '',
+  '🔥 *MIX THEM*',
+  `\`${p}asticker crop right 1:05 6s\``,
+  '',
+  `🗑️ Forget the saved sound: *${p}asticker clear*`,
+].join('\n');
+
 export async function handleAsticker(sock, msg, args = [], mellow = {}, injected = {}) {
   const deps = {
     proto, prepareWAMessageMedia, download, runFfmpeg, toVoiceOpus, videoToAnimatedWebp, imageToCroppedWebp, hasAudioStream, makeNoCropSticker,
@@ -218,21 +261,7 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
       return reply(sock, msg, `🔊 Couldn't get that sticker's sound: ${err?.message || 'unknown error'}`);
     }
   }
-  const usage =
-    `🔊 *Sound stickers*\n\n` +
-    `• Reply to a *video/GIF with sound* → sticker that plays its sound\n` +
-    `• Reply to a *voice note or song* → saves that sound\n` +
-    `• Then reply to a *sticker, image or video* → adds the saved sound\n\n` +
-    `*Options* (mix freely):\n` +
-    `• *crop* — fill the square instead of bars · *crop left / right / top / bottom*\n` +
-    `• *crop bottom left* — just that corner (a quarter) · *2x / 3x* — zoom in tighter · *crop 30% 80%* — exact spot (across, down)\n` +
-    `• *1:05* — start picture + sound at 1:05 · *video 0:12* / *sound 1:05* — move just one\n` +
-    `• *8s* — length (max ${STICKER_SECONDS}s)\n` +
-    `• *saved* — use your saved sound on a video · *fit* — whole frame (default)\n\n` +
-    `*On a sound sticker*:\n` +
-    `• *audio* — send its sound (add *mp3* for a file) · *mute* — silent copy · *grab* — save its sound\n` +
-    `• *grab* also works on a video or voice note: keeps just the sound\n\n` +
-    `e.g. *${p}asticker crop right video 0:12 sound 1:05 6s* · *${p}asticker clear*`;
+  const usage = stickerHelp(p);
   if (!q) return reply(sock, msg, usage);
 
   try {

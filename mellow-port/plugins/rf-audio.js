@@ -3,7 +3,7 @@ const _c = commands.find((c) => c.name === "audio");
 export default {
   name: "audio",
   aliases: ["aedit"],
-  description: "Audio effects: slowed, reverb, nightcore, speed, pitch, bass, volume, fade, 8d",
+  description: "Audio versions: nightcore, slowed, lofi, phonk, underwater, demon, robot, karaoke and more",
   usage: "audio slowed reverb (reply to audio)",
   category: "redflag",
   ownerOnly: false,

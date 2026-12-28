@@ -3,7 +3,8 @@
 //   .cut 0:30 1:15        keep that part        .cut 0:30 20s   20 seconds from 0:30
 //   .cut 0:30             from there to the end .cut first 20s · .cut last 20s
 //   .cut out 0:30 0:45    remove that part
-//   .audio slowed reverb · nightcore · speed 1.5 · pitch -3 · bass 3 · louder · volume 150% · fade · 8d
+//   .audio slowed reverb · nightcore · lofi · underwater · demon … (STYLES in lib/audio-edit.js)
+//   .audio speed 1.5 · pitch -3 · bass 3 · louder · volume 150% · fade · 8d
 //   Everything mixes: .cut 0:30 1:15 fade bass
 //   .join                 reply to the first, then to the second
 import { downloadContentFromMessage } from '@whiskeysockets/baileys';
@@ -52,26 +53,81 @@ async function download(node, type) {
 }
 const why = (e) => (isNoStream(e) ? "there's no sound in it" : e?.message || 'unknown error');
 
-const cutHelp = (p) => `✂️ *Cut audio*: reply to a voice note, song or video with:
-• *${p}cut 0:30 1:15* — keep that part
-• *${p}cut 0:30* — from there to the end
-• *${p}cut first 20s* · *${p}cut last 20s*
-• *${p}cut out 0:30 0:45* — remove that part
-Add effects too: *${p}cut 0:30 1:15 fade*. See *${p}audio*`;
-const audioHelp = (p) => `🎛️ *Audio effects*: reply to a voice note, song or video with *${p}audio* and any of:
-• *slowed* · *slowed reverb* · *nightcore* · *8d*
-• *speed 1.5* · *pitch +3* / *pitch -3*
-• *bass* (or *bass 1* to *bass 3*) · *louder* · *quieter* · *volume 150%*
-• *fade* · *fade in* · *fade out 5*
-Mix them: *${p}audio slowed reverb bass*
-✂️ Cut: *${p}cut 0:30 1:15* · ➕ Join two: *${p}join*`;
+const LINE = '╰━━━━━━━━━━━━━━━━━━╯';
+export const cutHelp = (p) => [
+  '╭━━〔 ✂️ *CUT AUDIO* 〕━━╮',
+  '┃ Reply to a voice note,',
+  '┃ song or video with 👇',
+  LINE,
+  '',
+  '*KEEP A PART*',
+  `\`${p}cut 0:30 1:15\``,
+  '> only that part',
+  `\`${p}cut 0:30\``,
+  '> from there to the end',
+  `\`${p}cut first 20s\``,
+  `\`${p}cut last 20s\``,
+  '> just the start or the end',
+  '',
+  '*REMOVE A PART*',
+  `\`${p}cut out 0:30 0:45\``,
+  '> everything except that part',
+  '',
+  '*CUT + STYLE*',
+  `\`${p}cut 0:30 1:15 slowed fade\``,
+  '',
+  `🎛️ All styles: *${p}audio*`,
+  `➕ Join two audios: *${p}join*`,
+].join('\n');
+
+export const audioHelp = (p) => [
+  '╭━━〔 🎛️ *AUDIO STUDIO* 〕━━╮',
+  '┃ Reply to a voice note,',
+  '┃ song or video with 👇',
+  LINE,
+  `\`${p}audio nightcore\``,
+  '',
+  '🌙 *MOOD*',
+  '> slowed · super slowed · daycore',
+  '> sped up · nightcore · lofi',
+  '> vaporwave · phonk',
+  '',
+  '🏟️ *PLACE*',
+  '> reverb · stadium · cave',
+  '> underwater · next room · 8d',
+  '',
+  '👹 *VOICE*',
+  '> chipmunk · deep · demon',
+  '> robot · alien · whisper',
+  '',
+  '📻 *DEVICE*',
+  '> phone · radio · megaphone · 8bit',
+  '',
+  '✨ *SPECIAL*',
+  '> karaoke · reverse',
+  '> flanger · tremolo',
+  '',
+  '🎚️ *FINE-TUNE*',
+  '> speed 1.5',
+  '> pitch +3 · pitch -3',
+  '> bass 1 · bass 2 · bass 3',
+  '> louder · quieter · volume 150%',
+  '> fade · fade in · fade out 5',
+  '',
+  '🔥 *MIX THEM*',
+  `\`${p}audio slowed reverb bass\``,
+  `\`${p}audio demon stadium\``,
+  '',
+  `✂️ Cut a part: *${p}cut*`,
+  `➕ Join two audios: *${p}join*`,
+].join('\n');
 
 async function handleEdit(kind, sock, msg, args, mellow, injected) {
   const deps = { download, editAudio, ...injected };
   const p = PREFIX(), help = kind === 'cut' ? cutHelp(p) : audioHelp(p);
   if (!args.length) return reply(sock, msg, help);
   const edit = parseEdit(args);
-  if (edit.error) return reply(sock, msg, `${kind === 'cut' ? '✂️' : '🎛️'} ${edit.error[0].toUpperCase()}${edit.error.slice(1)}.\n\n${help}`);
+  if (edit.error) return reply(sock, msg, `${kind === 'cut' ? '✂️' : '🎛️'} ${edit.error[0].toUpperCase()}${edit.error.slice(1)}.\n\nSend *${p}${kind}* to see everything you can do.`);
   if (!hasRange(edit) && !hasEffect(edit)) return reply(sock, msg, help);
   const src = sourceOf(msg, mellow);
   if (!src) return reply(sock, msg, `🎧 Reply to a voice note, song or video with *${p}${kind} ${args.join(' ')}*.`);
