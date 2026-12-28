@@ -35,6 +35,7 @@ async function harness(over = {}) {
     },
     globals: { process: { env: {} } },
   });
+  let n = 0;
   const memory = new Map(), asks = [];
   const deps = {
     remember: (_p, id, node) => { memory.set(id, node); },
@@ -48,10 +49,11 @@ async function harness(over = {}) {
     },
     ...over.deps,
   };
-  const sock = { waUploadToServer() {}, relayMessage: async (jid, content) => { relays.push({ jid, content }); return `SENT${relays.length}`; } };
+  const reacts = [];
+  const sock = { waUploadToServer() {}, sendMessage: async (_jid, c) => { if (over.noReact) throw new Error('down'); reacts.push(`${c.react.text || 'off'}:${c.react.key.id}`); }, relayMessage: async (jid, content) => { relays.push({ jid, content }); return `SENT${relays.length}`; } };
   const run = (quotedMessage, args = [], sender = 'alice', stanzaId = undefined) =>
-    mod.handleAsticker(sock, { key: { remoteJid: CHAT } }, args, { chatID: CHAT, senderID: sender, quotedMessage, ctxInfo: { stanzaId } }, deps);
-  return { mod, run, memory, asks, replies, relays, uploads, calls, sentObjs };
+    mod.handleAsticker(sock, { key: { remoteJid: CHAT, id: `CMD${++n}` } }, args, { chatID: CHAT, senderID: sender, quotedMessage, ctxInfo: { stanzaId } }, deps);
+  return { mod, run, memory, asks, reacts, replies, relays, uploads, calls, sentObjs };
 }
 
 test('a video with sound becomes a sound sticker of its own audio', async () => {
@@ -68,7 +70,7 @@ test('a video with sound becomes a sound sticker of its own audio', async () => 
 test('save a voice note, then put it on a sticker, an image, or a silent video', async () => {
   const h = await harness({ audible: false });
   await h.run({ ephemeralMessage: { message: { audioMessage: { tag: 'vn', ptt: true, mimetype: 'audio/ogg' } } } });
-  assert.match(h.replies[0], /^Sound saved\. Now reply to a sticker, image or video\.$/);
+  assert.deepEqual([h.reacts, h.replies], [['⏳:CMD1'], []]);
 
   await h.run({ stickerMessage: { url: 'u', contextInfo: { quoted: 1 } } });
   assert.equal(h.relays[0].content.audioStickerMessage.sticker.url, 'u');
@@ -110,7 +112,7 @@ test('helpful replies for no reply, silent video without saved sound, clear/stat
   assert.match(g.replies[1], /No saved sound/);
   await g.run({ audioMessage: {} });
   await g.run(undefined, ['status']);
-  assert.match(g.replies[3], /You have a saved sound/);
+  assert.match(g.replies[2], /You have a saved sound/);
   await g.run(undefined, ['clear']);
   await g.run({ stickerMessage: {} });
   assert.match(g.replies.at(-1), /No saved sound\. Reply to an audio/);
@@ -218,13 +220,13 @@ test('sound sticker → silent copy (audio removed)', async () => {
 test('grab a sound from a sound sticker or a video, then put it on something else', async () => {
   const h = await harness();
   await h.run(soundSticker(), ['grab']);
-  assert.match(h.replies[0], /^Sound saved\./);
+  assert.deepEqual(h.reacts, ['⏳:CMD1']);
   await h.run({ imageMessage: { tag: 'pic' } }, []);
   assert.equal(h.relays[0].content.audioStickerMessage.audio.up, 'audio:snd');
 
   const g = await harness();
   await g.run({ videoMessage: { tag: 'clip', mimetype: 'video/mp4' } }, ['grab', 'sound', '0:20', '5s']);
-  assert.match(g.replies[0], /^Sound saved\./);
+  assert.deepEqual(g.reacts, ['⏳:CMD1']);
   assert.deepEqual(g.calls.find(c => Array.isArray(c) && c[0] === 'ffmpeg'), ['ffmpeg', '-ss 20']);
   await g.run({ stickerMessage: { url: 's2' } }, []);
   assert.equal(g.relays[0].content.audioStickerMessage.audio.up, 'opus:trim:video:clip');
@@ -276,7 +278,7 @@ test('mute / audio / grab work although the quoted copy has lost its sound', asy
   await h.run(QUOTE, ['mute'], 'alice', 'MSG1');
   assert.equal(h.sentObjs[1].sticker.toString(), 'sticker:stk');
   await h.run(QUOTE, ['grab'], 'alice', 'MSG1');
-  assert.match(h.replies.at(-1), /^Sound saved\./);
+  assert.equal(h.reacts.length, 1);
   // Same picture, other message (a silent copy): not mistaken for the sound sticker.
   await h.run(QUOTE, ['audio'], 'alice', 'MSG2');
   assert.match(h.replies.at(-1), /couldn't get that sticker's sound/);
@@ -298,4 +300,29 @@ test('a sound sticker the bot never saw is fetched from the phone', async () => 
   assert.equal(h.sentObjs[0].sticker.toString(), 'sticker:stk');
   await h.run(QUOTE, ['audio'], 'alice', 'PLAIN');
   assert.equal(h.replies.at(-1), 'That sticker has no sound.');
+});
+
+test('a saved sound is just a ⏳ that goes away once it is used', async () => {
+  const audio = { audioMessage: { tag: 'vn', ptt: true } }, tick = () => new Promise((r) => setImmediate(r));
+  const h = await harness();
+  await h.run(audio); await tick();
+  assert.deepEqual(h.reacts, ['⏳:CMD1']);
+  await h.run({ videoMessage: { tag: 'clip', mimetype: 'video/mp4' } }); await tick();
+  assert.equal(h.reacts.length, 1, 'a video using its own sound leaves it waiting');
+  await h.run({ stickerMessage: { url: 's' } }); await tick();
+  assert.deepEqual(h.reacts, ['⏳:CMD1', 'off:CMD1']);
+  await h.run({ stickerMessage: { url: 's2' } }); await tick();
+  assert.equal(h.relays.length, 3, 'the sound can still be reused');
+  assert.equal(h.reacts.length, 2);
+  assert.deepEqual(h.replies, [], 'no text at all');
+
+  const g = await harness();
+  await g.run(audio); await g.run(audio); await tick();
+  assert.deepEqual([...g.reacts].sort(), ['off:CMD1', '⏳:CMD1', '⏳:CMD2']); // a new sound replaces the old one
+  await g.run(null, ['clear']); await tick();
+  assert.equal(g.reacts.at(-1), 'off:CMD2');
+
+  const f = await harness({ noReact: true });
+  await f.run(audio);
+  assert.deepEqual(f.replies, ['Saved']);
 });

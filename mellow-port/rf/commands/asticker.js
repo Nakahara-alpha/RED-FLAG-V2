@@ -30,7 +30,6 @@ import { makeNoCropSticker } from './sticker.js';
 // i.e. before the socket connects, so incoming ones keep their sound.
 try { ensureAudioStickerProto(proto); } catch { /* not running inside Mellow (tests) */ }
 
-const SAVED = 'Sound saved. Now reply to a sticker, image or video.';
 const MAX_INPUT_BYTES = 30 * 1024 * 1024;
 const SAVED_TTL_MS = 60 * 60 * 1000;
 const saved = new Map(); // sender → { opus, at, label }
@@ -110,6 +109,25 @@ function quotedOf(msg, mellow) {
 function quotedCtx(msg, mellow) {
   if (mellow?.ctxInfo?.stanzaId) return mellow.ctxInfo;
   return Object.values(unwrapAll(msg?.message) || {}).find(n => n?.contextInfo?.quotedMessage)?.contextInfo || null;
+}
+// A saved sound shows as ⏳ on the user's own message, and nothing else is sent.
+// It comes off when the sound is used, replaced, cleared or too old.
+const react = (sock, waiting, text) => sock.sendMessage(waiting.chatId, { react: { text, key: waiting.msgKey } });
+function stopWaiting(sock, entry) {
+  if (!entry?.waiting) return;
+  const w = entry.waiting;
+  entry.waiting = null;
+  clearTimeout(w.timer);
+  Promise.resolve().then(() => react(sock, w, '')).catch(() => {});
+}
+async function keepSound(sock, msg, chatId, key, entry) {
+  stopWaiting(sock, saved.get(key));
+  saved.set(key, entry);
+  const w = { chatId, msgKey: msg.key };
+  try { await react(sock, w, '⏳'); } catch { return reply(sock, msg, 'Saved'); }
+  entry.waiting = w;
+  w.timer = setTimeout(() => stopWaiting(sock, entry), SAVED_TTL_MS);
+  w.timer.unref?.();
 }
 const senderKey = (msg, mellow) => mellow?.senderID || msg.key.participant || msg.key.remoteJid;
 
@@ -223,7 +241,7 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
   const savedAudio = store && Date.now() - store.at < SAVED_TTL_MS ? store : null;
   if (store && !savedAudio) saved.delete(key);
 
-  if (sub === 'clear') { saved.delete(key); return reply(sock, msg, 'Saved sound cleared.'); }
+  if (sub === 'clear') { stopWaiting(sock, store); saved.delete(key); return reply(sock, msg, 'Saved sound cleared.'); }
   if (sub === 'status') {
     return reply(sock, msg, savedAudio
       ? `You have a saved sound (${savedAudio.label}).`
@@ -243,8 +261,7 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
       const buf = await deps.download(grabVideo, 'video');
       const opus = await opusFrom(buf, extOf(grabVideo.mimetype, 'mp4'), soundStart, seconds, deps);
       if (!opus?.length) throw new Error('that video has no sound');
-      saved.set(key, { opus, at: Date.now(), label: `from a video${soundStart ? ` at ${fmtTime(soundStart)}` : ''}` });
-      return reply(sock, msg, SAVED);
+      return await keepSound(sock, msg, chatId, key, { opus, at: Date.now(), label: `from a video${soundStart ? ` at ${fmtTime(soundStart)}` : ''}` });
     } catch (err) {
       return reply(sock, msg, `Couldn't take that video's sound: ${err?.message || 'unknown error'}`);
     }
@@ -271,8 +288,7 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
       const opus = await deps.download(sound.audioMessage, 'audio');
       if (!opus?.length) throw new Error('the sound came back empty');
       if (isGrab) {
-        saved.set(key, { opus, at: Date.now(), label: 'from a sound sticker' });
-        return reply(sock, msg, SAVED);
+        return await keepSound(sock, msg, chatId, key, { opus, at: Date.now(), label: 'from a sound sticker' });
       }
       if (sub === 'mp3' || args.some(a => /^mp3$/i.test(a))) {
         const mp3 = await deps.runFfmpeg(opus, ['-vn', '-c:a', 'libmp3lame', '-b:a', '128k', '-f', 'mp3'], 'ogg', 'mp3');
@@ -293,8 +309,7 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
       const opus = await opusFrom(buf, extOf(q.audioMessage.mimetype, 'ogg'), soundStart, seconds, deps);
       if (!opus?.length) throw new Error('no sound came out of that audio');
       const label = `${q.audioMessage.ptt ? 'voice note' : 'audio'}${soundStart ? ` from ${fmtTime(soundStart)}` : ''}`;
-      saved.set(key, { opus, at: Date.now(), label });
-      return reply(sock, msg, SAVED);
+      return await keepSound(sock, msg, chatId, key, { opus, at: Date.now(), label });
     }
 
     const video = q.videoMessage || q.ptvMessage; // ptv = round video note
@@ -308,13 +323,15 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
           try { opus = await opusFrom(buf, ext, soundStart, seconds, deps); } catch (e) { if (audible === true && !/no sound/.test(e.message)) throw e; }
         }
       }
-      if (!opus?.length) opus = savedAudio?.opus;
+      const ownSound = !!opus?.length;
+      if (!ownSound) opus = savedAudio?.opus;
       if (!opus?.length) {
         return reply(sock, msg, `That video has no sound. Save one first: reply to an audio with *${p}asticker*.`);
       }
       const { pack, author } = packInfo();
       const webp = addWebpExif(await deps.videoToAnimatedWebp(buf, { seconds, start: videoStart || 0, crop }), stickerExif(pack, author));
       await sendSoundSticker(sock, chatId, webp, opus, deps);
+      if (!ownSound) stopWaiting(sock, savedAudio);
       return;
     }
 
@@ -331,6 +348,7 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
         target = crop == null ? await deps.makeNoCropSticker(img) : await deps.imageToCroppedWebp(img, crop, imageExt(q.imageMessage.mimetype));
       }
       await sendSoundSticker(sock, chatId, target, savedAudio.opus, deps);
+      stopWaiting(sock, savedAudio);
       return;
     }
 
