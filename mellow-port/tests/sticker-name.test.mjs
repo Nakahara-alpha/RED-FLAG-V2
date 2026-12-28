@@ -37,20 +37,24 @@ test('every outgoing sticker is named; other messages and chosen names are left 
 });
 
 test('.take: bot name by default, or the one typed', async () => {
-  const sent = [];
+  const names = [], replies = [];
   const mod = await loadModule('rf/commands/take.js', {
     globals: { process: { env: { STICKER_PACKNAME: 'Bot,Me' } } },
     stubs: {
-      '@whiskeysockets/baileys': { downloadContentFromMessage: async () => [Buffer.from('pic')] },
-      '../lib/helpers.js': { reply: async (_s, _m, c) => { sent.push(c); }, PREFIX: () => '.', unwrapMessage: (m) => m },
-      './audio-sticker.js': { stickerExif: (p, a) => `${p}|${a}`, addWebpExif: (w, e) => `${w}:${e}` },
+      '../lib/helpers.js': { reply: async (_s, _m, c) => { replies.push(c); }, PREFIX: () => '.' },
+      './audio-sticker.js': { stickerExif() {}, addWebpExif() {} },
+      './asticker.js': { resendSticker: async (_s, _m, mellow, n) => {
+        if (mellow.fail) throw new Error('gone');
+        if (!mellow.sticker) return false;
+        names.push(`${n.pack}|${n.author}`); return true;
+      } },
     },
   });
-  const q = { quotedMessage: { stickerMessage: {} } };
-  await mod.handleTake({}, {}, [], q);
-  await mod.handleTake({}, {}, ['Red', 'Flag'], q);
-  await mod.handleTake({}, {}, ['Red', 'Flag', 'gang,', 'Me', 'too'], q);
+  for (const args of [[], ['Red', 'Flag'], ['Red', 'Flag', 'gang,', 'Me', 'too']]) await mod.handleTake({}, {}, args, { sticker: 1 });
+  assert.deepEqual(names, ['Bot|Me', 'Red|Flag', 'Red Flag gang|Me too']);
+  assert.deepEqual(replies, []);
   await mod.handleTake({}, {}, [], {});
-  assert.deepEqual(sent.slice(0, 3).map((c) => [c.sticker, c.keepName]), [['pic:Bot|Me', true], ['pic:Red|Flag', true], ['pic:Red Flag gang|Me too', true]]);
-  assert.match(sent[3], /Reply to a sticker/);
+  await mod.handleTake({}, {}, [], { fail: true });
+  assert.match(replies[0], /Reply to a sticker/);
+  assert.match(replies[1], /Couldn't rename that sticker: gone/);
 });

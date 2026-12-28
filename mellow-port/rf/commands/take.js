@@ -1,9 +1,9 @@
 // .take — resend a sticker under the bot's name, or one you type:
 //   .take · .take Name Author · .take Any name, Any author
-// Only the name changes, so animated stickers keep their quality and speed.
-import { downloadContentFromMessage } from '@whiskeysockets/baileys';
-import { reply, PREFIX, unwrapMessage } from '../lib/helpers.js';
-import { packInfo, nameSticker } from '../lib/sticker-name.js';
+// Only the name changes: animation, quality and sound stay.
+import { reply, PREFIX } from '../lib/helpers.js';
+import { packInfo } from '../lib/sticker-name.js';
+import { resendSticker } from './asticker.js';
 
 export function chosenName(args = []) {
   const text = args.join(' ').trim(), ours = packInfo();
@@ -13,12 +13,9 @@ export function chosenName(args = []) {
 }
 
 export async function handleTake(sock, msg, args = [], mellow = {}) {
-  const sticker = unwrapMessage(mellow.quotedMessage)?.stickerMessage;
-  if (!sticker) return reply(sock, msg, `Reply to a sticker with *${PREFIX()}take*.`);
   try {
-    const chunks = [];
-    for await (const c of await downloadContentFromMessage(sticker, 'sticker')) chunks.push(c);
-    return await reply(sock, msg, { sticker: nameSticker(Buffer.concat(chunks), chosenName(args)), keepName: true });
+    if (await resendSticker(sock, msg, mellow, chosenName(args))) return;
+    return await reply(sock, msg, `Reply to a sticker with *${PREFIX()}take*.`);
   } catch (err) {
     console.error('[RF] take failed:', err?.message || err);
     return reply(sock, msg, `Couldn't rename that sticker: ${err?.message || 'unknown error'}`);

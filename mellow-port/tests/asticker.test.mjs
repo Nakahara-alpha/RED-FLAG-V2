@@ -29,7 +29,7 @@ async function harness(over = {}) {
         stickerExif: () => Buffer.from('exif'),
         soundStickerOf: (m) => { const st = m?.audioStickerMessage?.message?.stickerMessage || m?.stickerMessage; return st?.audioMessage ? st : null; },
       },
-      '../lib/sticker-name.js': { nameSticker: (w) => Buffer.from(`${w}+exif`) },
+      '../lib/sticker-name.js': { nameSticker: (w, n) => Buffer.from(`${w}+${n?.pack || 'exif'}`) },
       '../services/sound-stickers.js': { rememberSoundSticker() { throw new Error('use deps'); }, recallSoundSticker() { throw new Error('use deps'); }, askPhone() {}, quotedKey() {} },
       './sticker.js': { makeNoCropSticker: async (buf) => Buffer.from(`still:${buf}`) },
     },
@@ -53,7 +53,8 @@ async function harness(over = {}) {
   const sock = { waUploadToServer() {}, sendMessage: async (_jid, c) => { if (over.noReact) throw new Error('down'); reacts.push(`${c.react.text || 'off'}:${c.react.key.id}`); }, relayMessage: async (jid, content) => { relays.push({ jid, content }); return `SENT${relays.length}`; } };
   const run = (quotedMessage, args = [], sender = 'alice', stanzaId = undefined) =>
     mod.handleAsticker(sock, { key: { remoteJid: CHAT, id: `CMD${++n}` } }, args, { chatID: CHAT, senderID: sender, quotedMessage, ctxInfo: { stanzaId } }, deps);
-  return { mod, run, memory, asks, reacts, replies, relays, uploads, calls, sentObjs };
+  const take = (quotedMessage, stanzaId) => mod.resendSticker(sock, { key: { remoteJid: CHAT, id: 'T' } }, { chatID: CHAT, quotedMessage, ctxInfo: { stanzaId } }, { pack: 'New' }, deps);
+  return { mod, take, run, memory, asks, reacts, replies, relays, uploads, calls, sentObjs };
 }
 
 test('a video with sound becomes a sound sticker of its own audio', async () => {
@@ -334,4 +335,30 @@ test("someone else's sticker is sent with our name, not theirs", async () => {
   assert.equal(h.relays[0].content.audioStickerMessage.sticker.up, 'RIFF0000WEBPpic+exif');
   await h.run({ stickerMessage: { url: 'theirs', gone: true } });
   assert.equal(h.relays[1].content.audioStickerMessage.sticker.url, 'theirs', 'still sent when the file cannot be fetched');
+});
+
+test('.take keeps the sound', async () => {
+  const node = (tag) => ({ tag, isAnimated: true, audioMessage: { tag: `${tag}-snd` } });
+  const h = await harness({
+    phone: { OLD: { node: node('old'), answered: true }, PLAIN: { node: null, answered: true } },
+    deps: { download: async (n, type) => (n.gone ? Promise.reject(new Error('gone')) : Buffer.from(type === 'sticker' ? `RIFF0000WEBP${n.tag || 'x'}` : n.tag)) },
+  });
+  h.memory.set('SEEN', node('seen'));
+  const quote = { stickerMessage: { tag: 'q', isAnimated: true } };
+  const last = () => { const { sticker, audio } = h.relays.at(-1).content.audioStickerMessage; return [sticker.up, audio.up]; };
+  assert.equal(await h.take(quote, 'SEEN'), true);
+  assert.deepEqual(last(), ['RIFF0000WEBPseen+New', 'seen-snd']);
+  assert.deepEqual(h.asks, [], 'no need to ask the phone');
+  await h.take(quote, 'OLD');
+  assert.deepEqual(last(), ['RIFF0000WEBPold+New', 'old-snd']);
+
+  await h.take(quote, 'PLAIN');
+  await h.take({ stickerMessage: { tag: 'still' } }, 'STILL');
+  assert.deepEqual(h.asks, ['OLD', 'PLAIN'], 'a still sticker needs no question');
+  assert.equal(h.relays.length, 2);
+  assert.deepEqual(h.sentObjs.map((c) => [String(c.sticker), c.keepName]), [['RIFF0000WEBPq+New', true], ['RIFF0000WEBPstill+New', true]]);
+
+  h.memory.set('BAD', { ...node('bad'), audioMessage: { gone: true } });
+  await assert.rejects(h.take(quote, 'BAD'), /gone/, 'never quietly sends a silent copy of a sound sticker');
+  assert.equal(await h.take({ conversation: 'hi' }, 'T1'), false);
 });

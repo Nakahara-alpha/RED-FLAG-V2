@@ -39,6 +39,8 @@ test('registered .transcribe/.vn sends quoted voice-note audio to real Whisper h
   assert.ok(h.plugin.aliases.includes('vn'));
   assert.equal(h.plugin.ownerOnly, false);
   assert.equal(h.downloads.length, 0); // Registration never processes audio automatically.
+  const timers = h.count(); // only the one that re-registers the command after startup
+  assert.equal(timers, 1);
   await h.run();
   assert.equal(h.downloads[0][1], 'audio');
   const r = h.requests[0];
@@ -49,7 +51,7 @@ test('registered .transcribe/.vn sends quoted voice-note audio to real Whisper h
   assert.equal(r.body.get('file').type, 'audio/ogg');
   assert.equal(await r.body.get('file').text(), 'fixture-audio');
   assert.match(h.replies[0], /Transcript.*\n\nHello from the voice note\./s);
-  assert.equal(h.count(), 0);
+  assert.equal(h.count(), timers);
 });
 
 test('Mellow quotedMessage and audio file MIME are supported', async () => {

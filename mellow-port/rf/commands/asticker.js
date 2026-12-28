@@ -159,7 +159,7 @@ async function opusFrom(buffer, ext, start, seconds, deps) {
 }
 const imageExt = (mime) => ({ 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' })[String(mime || '').split(';')[0]] || 'jpg';
 
-async function sendSoundSticker(sock, chatId, webpOrNode, opus, deps) {
+export async function sendSoundSticker(sock, chatId, webpOrNode, opus, deps, name = undefined) {
   ensureAudioStickerProto(deps.proto);
   const upload = sock.waUploadToServer;
   const { audioMessage } = await deps.prepareWAMessageMedia({ audio: opus, mimetype: 'audio/ogg; codecs=opus', ptt: true }, { upload });
@@ -170,7 +170,7 @@ async function sendSoundSticker(sock, chatId, webpOrNode, opus, deps) {
     catch (e) { console.warn('[RF-AST] could not rename that sticker:', e?.message || e); }
   }
   if (Buffer.isBuffer(webp) && (webp === webpOrNode || webp.toString('ascii', 8, 12) === 'WEBP')) {
-    ({ stickerMessage } = await deps.prepareWAMessageMedia({ sticker: nameSticker(webp) }, { upload }));
+    ({ stickerMessage } = await deps.prepareWAMessageMedia({ sticker: nameSticker(webp, name) }, { upload }));
   } else {
     // Couldn't get the file: re-use its upload; drop its reply context and any old sound.
     const { contextInfo, audioMessage: _oldSound, ...rest } = webpOrNode;
@@ -227,12 +227,39 @@ export const stickerHelp = (p) => [
   ...rows([[`${p}asticker status`, 'what you have saved'], [`${p}asticker clear`, 'forget it']]),
 ].join('\n');
 
+const DEPS = {
+  proto, prepareWAMessageMedia, download, runFfmpeg, toVoiceOpus, videoToAnimatedWebp, imageToCroppedWebp, hasAudioStream, makeNoCropSticker,
+  remember: rememberSoundSticker, recall: recallSoundSticker, askPhone, quotedKey,
+};
+
+/**
+ * Send the replied sticker again under `name`, with its sound if it has one.
+ * Returns false when the reply isn't a sticker.
+ */
+export async function resendSticker(sock, msg, mellow, name, injected = {}) {
+  const deps = { ...DEPS, ...injected };
+  const q = quotedOf(msg, mellow), chatId = mellow?.chatID || msg.key.remoteJid, ctx = quotedCtx(msg, mellow);
+  let sound = soundStickerOf(q);
+  const plain = sound || q?.stickerMessage || q?.audioStickerMessage?.message?.stickerMessage;
+  if (!plain) return false;
+  if (!sound) sound = deps.recall(deps.proto, ctx?.stanzaId);
+  if (!sound && plain.isAnimated) {
+    // WhatsApp leaves the sound out of a reply; the phone has the original.
+    try { ({ node: sound } = await deps.askPhone(deps.proto, await deps.quotedKey(sock, chatId, ctx), { waitMs: 8000 })); }
+    catch (e) { console.error('[RF-AST] asking the phone failed:', e?.message || e); }
+  }
+  if (!sound) {
+    await reply(sock, msg, { sticker: nameSticker(await deps.download(plain, 'sticker'), name), keepName: true });
+    return true;
+  }
+  const opus = await deps.download(sound.audioMessage, 'audio');
+  if (!opus?.length) throw new Error('its sound came back empty');
+  await sendSoundSticker(sock, chatId, sound, opus, deps, name);
+  return true;
+}
+
 export async function handleAsticker(sock, msg, args = [], mellow = {}, injected = {}) {
-  const deps = {
-    proto, prepareWAMessageMedia, download, runFfmpeg, toVoiceOpus, videoToAnimatedWebp, imageToCroppedWebp, hasAudioStream, makeNoCropSticker,
-    remember: rememberSoundSticker, recall: recallSoundSticker, askPhone, quotedKey,
-    ...injected,
-  };
+  const deps = { ...DEPS, ...injected };
   const chatId = mellow.chatID || msg.key.remoteJid;
   const key = senderKey(msg, mellow);
   const p = PREFIX();
