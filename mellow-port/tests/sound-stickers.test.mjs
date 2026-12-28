@@ -36,3 +36,29 @@ test('a database problem never breaks a command', async () => {
   const mod = await load({ prepare() { throw new Error('locked'); } });
   assert.equal(mod.recallSoundSticker(proto, 'A'), null);
 });
+
+test('asking the phone: sound, no sound, no answer', async () => {
+  const mod = await load(fakeDb());
+  let on; const requests = [];
+  const answers = { S: sound('s'), P: { stickerMessage: { url: 'p' } } };
+  const sock = { ev: { on: (_e, f) => { on = f; } }, requestPlaceholderResend: async (key) => {
+    requests.push(key.id);
+    if (answers[key.id]) setTimeout(() => on({ type: 'notify', messages: [{ key, message: answers[key.id] }] }), 5);
+  } };
+  mod.watchSoundStickers(sock, proto);
+  const ask = (id) => mod.askPhone(proto, { id, remoteJid: 'g@g.us' }, { waitMs: 60 });
+  const s = await ask('S'); assert.equal(s.answered, true); assert.equal(s.node.audioMessage.url, 's-snd');
+  const p = await ask('P'); assert.equal(p.answered, true); assert.equal(p.node, null);
+  const n = await ask('N'); assert.equal(n.answered, false); assert.equal(n.node, null);
+  assert.equal((await mod.askPhone(proto, null)).answered, false);
+  assert.deepEqual(requests, ['S', 'P', 'N']);
+});
+
+test('the key of the replied message: mine, someone else, group and DM', async () => {
+  const mod = await load(fakeDb());
+  const me = { user: { id: '234:78@s.whatsapp.net', lid: '999:78@lid' } };
+  const key = async (chat, participant) => JSON.parse(JSON.stringify(await mod.quotedKey(me, chat, { stanzaId: 'X', participant })));
+  assert.deepEqual(await key('g@g.us', '999@lid'), { remoteJid: 'g@g.us', id: 'X', fromMe: true, participant: '999@lid' });
+  assert.deepEqual(await key('g@g.us', '555@lid'), { remoteJid: 'g@g.us', id: 'X', fromMe: false, participant: '555@lid' });
+  assert.deepEqual(await key('555@lid', '999@lid'), { remoteJid: '555@lid', id: 'X', fromMe: true });
+});

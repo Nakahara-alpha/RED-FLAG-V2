@@ -22,7 +22,7 @@ import {
   ensureAudioStickerProto, buildAudioSticker, runFfmpeg, toVoiceOpus, videoToAnimatedWebp, imageToCroppedWebp,
   hasAudioStream, stickerExif, addWebpExif, soundStickerOf, STICKER_SECONDS, isNoStream,
 } from '../lib/audio-sticker.js';
-import { rememberSoundSticker, recallSoundSticker } from '../services/sound-stickers.js';
+import { rememberSoundSticker, recallSoundSticker, askPhone, quotedKey } from '../services/sound-stickers.js';
 import { rows } from '../lib/menu-style.js';
 import { makeNoCropSticker } from './sticker.js';
 
@@ -105,10 +105,10 @@ function quotedOf(msg, mellow) {
   const ctx = Object.values(content || {}).find(n => n?.contextInfo?.quotedMessage)?.contextInfo;
   return unwrapAll(ctx?.quotedMessage) || null;
 }
-/** ID of the replied message. */
-function quotedId(msg, mellow) {
-  if (mellow?.ctxInfo?.stanzaId) return mellow.ctxInfo.stanzaId;
-  return Object.values(unwrapAll(msg?.message) || {}).find(n => n?.contextInfo?.quotedMessage)?.contextInfo?.stanzaId || null;
+/** Reply details (ID and sender of the replied message). */
+function quotedCtx(msg, mellow) {
+  if (mellow?.ctxInfo?.stanzaId) return mellow.ctxInfo;
+  return Object.values(unwrapAll(msg?.message) || {}).find(n => n?.contextInfo?.quotedMessage)?.contextInfo || null;
 }
 const senderKey = (msg, mellow) => mellow?.senderID || msg.key.participant || msg.key.remoteJid;
 
@@ -208,7 +208,7 @@ export const stickerHelp = (p) => [
 export async function handleAsticker(sock, msg, args = [], mellow = {}, injected = {}) {
   const deps = {
     proto, prepareWAMessageMedia, download, runFfmpeg, toVoiceOpus, videoToAnimatedWebp, imageToCroppedWebp, hasAudioStream, makeNoCropSticker,
-    remember: rememberSoundSticker, recall: recallSoundSticker,
+    remember: rememberSoundSticker, recall: recallSoundSticker, askPhone, quotedKey,
     ...injected,
   };
   const chatId = mellow.chatID || msg.key.remoteJid;
@@ -231,7 +231,7 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
 
   const q = quotedOf(msg, mellow);
   // WhatsApp leaves the sound out of the quoted copy; the original is remembered.
-  const sound = soundStickerOf(q) || (q?.stickerMessage || q?.audioStickerMessage ? deps.recall(deps.proto, quotedId(msg, mellow)) : null);
+  let sound = soundStickerOf(q) || (q?.stickerMessage || q?.audioStickerMessage ? deps.recall(deps.proto, quotedCtx(msg, mellow)?.stanzaId) : null);
 
   // ── working ON a sound sticker: get its sound, strip it, or keep it ──
   const isGrab = /^(grab|steal|save|keep)$/.test(sub);
@@ -249,9 +249,17 @@ export async function handleAsticker(sock, msg, args = [], mellow = {}, injected
     }
   }
   if (/^(audio|sound|extract|getaudio|mp3)$/.test(sub) || /^(mute|silent|remove|nosound|strip|unsound)$/.test(sub) || (isGrab && !q?.audioMessage)) {
+    let answered = false;
+    if (!sound && (q?.stickerMessage || q?.audioStickerMessage)) {
+      // Never seen it: the phone still has the original.
+      try { ({ node: sound, answered } = await deps.askPhone(deps.proto, await deps.quotedKey(sock, chatId, quotedCtx(msg, mellow)))); }
+      catch (e) { console.error('[RF-AST] asking the phone failed:', e?.message || e); }
+    }
     if (!sound) {
-      return reply(sock, msg, q?.stickerMessage
-        ? `🔇 I don't have a sound for that sticker. If it does play one, I haven't seen the original: *forward* it here, then reply to the forwarded one with *${p}asticker ${sub}*.`
+      return reply(sock, msg, answered
+        ? '🔇 That sticker has no sound.'
+        : q?.stickerMessage || q?.audioStickerMessage
+        ? `🔇 I couldn't get that sticker's sound. *Forward* it here, then reply to the forwarded one with *${p}asticker ${sub}*.`
         : `🔊 Reply to a *sound sticker* with *${p}asticker ${sub}*${isGrab ? ' (or to a video / voice note to keep its sound)' : ''}.`);
     }
     try {

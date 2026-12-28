@@ -30,15 +30,17 @@ async function harness(over = {}) {
         soundStickerOf: (m) => { const st = m?.audioStickerMessage?.message?.stickerMessage || m?.stickerMessage; return st?.audioMessage ? st : null; },
         addWebpExif: (w) => Buffer.from(`${w}+exif`),
       },
-      '../services/sound-stickers.js': { rememberSoundSticker() { throw new Error('use deps'); }, recallSoundSticker() { throw new Error('use deps'); } },
+      '../services/sound-stickers.js': { rememberSoundSticker() { throw new Error('use deps'); }, recallSoundSticker() { throw new Error('use deps'); }, askPhone() {}, quotedKey() {} },
       './sticker.js': { makeNoCropSticker: async (buf) => Buffer.from(`still:${buf}`) },
     },
     globals: { process: { env: {} } },
   });
-  const memory = new Map();
+  const memory = new Map(), asks = [];
   const deps = {
     remember: (_p, id, node) => { memory.set(id, node); },
     recall: (_p, id) => memory.get(id) || null,
+    quotedKey: async (_s, remoteJid, ctx) => ({ remoteJid, id: ctx.stanzaId }),
+    askPhone: async (_p, key) => { asks.push(key.id); return over.phone?.[key.id] || { node: null, answered: false }; },
     download: async (node, type) => Buffer.from(`${type}:${node.tag || 'x'}`),
     prepareWAMessageMedia: async (content) => {
       uploads.push(content);
@@ -49,7 +51,7 @@ async function harness(over = {}) {
   const sock = { waUploadToServer() {}, relayMessage: async (jid, content) => { relays.push({ jid, content }); return `SENT${relays.length}`; } };
   const run = (quotedMessage, args = [], sender = 'alice', stanzaId = undefined) =>
     mod.handleAsticker(sock, { key: { remoteJid: CHAT } }, args, { chatID: CHAT, senderID: sender, quotedMessage, ctxInfo: { stanzaId } }, deps);
-  return { mod, run, memory, replies, relays, uploads, calls, sentObjs };
+  return { mod, run, memory, asks, replies, relays, uploads, calls, sentObjs };
 }
 
 test('a video with sound becomes a sound sticker of its own audio', async () => {
@@ -241,7 +243,7 @@ test('swapping a sound sticker\'s sound drops the old one; clear messages otherw
 
   const g = await harness();
   await g.run({ stickerMessage: { url: 'plain' } }, ['audio']);
-  assert.match(g.replies[0], /don't have a sound for that sticker[\s\S]*forward/);
+  assert.match(g.replies[0], /couldn't get that sticker's sound[\s\S]*Forward/);
   await g.run({ imageMessage: {} }, []);
   assert.match(g.replies[1], /That's a photo — it has no sound of its own/);
   await g.run({ stickerMessage: {} }, []);
@@ -276,7 +278,8 @@ test('mute / audio / grab work although the quoted copy has lost its sound', asy
   assert.match(h.replies.at(-1), /Sound saved from that sticker/);
   // Same picture, other message (a silent copy): not mistaken for the sound sticker.
   await h.run(QUOTE, ['audio'], 'alice', 'MSG2');
-  assert.match(h.replies.at(-1), /don't have a sound/);
+  assert.match(h.replies.at(-1), /couldn't get that sticker's sound/);
+  assert.deepEqual(h.asks, ['MSG2'], 'the phone is only asked when needed');
 });
 
 test('sound stickers the bot makes itself are remembered too', async () => {
@@ -285,4 +288,13 @@ test('sound stickers the bot makes itself are remembered too', async () => {
   assert.equal(h.memory.get('SENT1').audioMessage.up, 'opus:video:clip');
   await h.run(QUOTE, ['mp3'], 'alice', 'SENT1');
   assert.equal(h.sentObjs.at(-1).mimetype, 'audio/mpeg');
+});
+
+test('a sound sticker the bot never saw is fetched from the phone', async () => {
+  const node = { url: 'u', tag: 'stk', audioMessage: { tag: 'snd', mimetype: 'audio/ogg; codecs=opus' } };
+  const h = await harness({ phone: { OLD: { node, answered: true }, PLAIN: { node: null, answered: true } } });
+  await h.run(QUOTE, ['mute'], 'alice', 'OLD');
+  assert.equal(h.sentObjs[0].sticker.toString(), 'sticker:stk');
+  await h.run(QUOTE, ['audio'], 'alice', 'PLAIN');
+  assert.equal(h.replies.at(-1), '🔇 That sticker has no sound.');
 });
